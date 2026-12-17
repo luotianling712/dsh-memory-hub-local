@@ -1,0 +1,63 @@
+# 上游补丁清单（自有改动）
+
+本包合并了上游 `dsh-auto-memory 1.13.0`、`@sivancola/dsh-note 0.2.0` 等代码。
+每次升级上游后，先运行 `node tools/check-vendor-patches.mjs`，再按本清单重新应用补丁
+（脚本只检查关键锚点存在，不会自动重放）。
+
+## lib/auto-memory-host.js（上游 rolldown 打包产物，文件含一个 NUL 字节）
+
+1. `memoryLimits()`：从 hub-settings 按次读取正文/描述/标题/关键词上限与快照份数。
+2. `memorySettingsOverrides()` + `hubSettingsRef` + `onChange` 订阅：记忆覆盖设置统一来自
+   `<记忆根>/hub-settings.json`（旧 `settings.json` 仅在无共享设置句柄时回退）。
+   v0.3.24：`SETTABLE_FIELDS` 增加 `enableUserScope`、`autoSummarizeMaxTokens`，随同一套
+   onChange 热更新 live 配置（自动固化的 `maxTokens` 读 `options.autoSummarizeMaxTokens`）。
+3. `memory_write`：超长字段（而非 `procedure`）从静默截断改为显式报错不落盘；
+   文案为中文。
+4. 快照：`archiveMemorySnapshot()` 在同名覆盖且内容变化时写入 `.history/<name>/`，
+   保留份数由 `snapshotLimit` 控制（0 关闭）；`pruneOrphanSnapshots()` 在 `rebuildIndex`
+   时清理无对应记忆的孤儿快照目录；`clear` 删除整个 `.history`。
+5. `memory_read`：输出 schema 与渲染增加 `snapshots`（`includeHistory` 时列出本地快照）。
+6. `/api/auto-memory/config.get` / `config.set`：读写改走共享 hub-settings，并同步 `live`。
+7. 文案中文化：7 个 `memory_*` 工具描述、参数描述、静态报错与超长报错统一为中文。
+
+## lib/note-host.js（上游源码）
+
+1. `updateNote()`：读-校验-写在 `withFileLock(path)` 内完成，防并发覆盖。
+2. 引入 `@deepseek-ai/dsh-atomic-write` 的 `withFileLock`。
+3. v0.3.25：`assertRootReachable(root)`——`notes.rootDir` 的盘符/挂载点不存在时抛明确错误，
+   `handleApi`、`readVault`、`createNote` 均先检查，不再把「盘不存在」当成空笔记库；
+   `expandHomePath()` 展开 `~` 同时兼容 `/` 与 `\`；`DSH_NOTES_DIR` 也支持 `~`。
+
+## index.js（自有）
+
+1. 逐模块 `try/catch` 挂载（故障隔离）。
+2. 统一设置句柄 `hubSettings`（含旧 `settings.json` 迁移），注入 auto-memory /
+   recall-check / session-history / session-cleanup。
+   v0.3.24：创建时传 `defaults`，把 profile 的 `enableUserScope` / `autoSummarizeMaxTokens` /
+   `recall.enabled` / `injectReminder` / `dedupe` 作为运行时设置的默认基线。
+3. 注册 `GET/POST /api/memory-hub/settings`。
+4. v0.3.25：`resolveNotesRoot` 与 note-host 同口径展开 `~`（含 `~\`）。
+
+## client.js 与 tools/client-hub-tail.js
+
+1. `client.js` 内嵌记忆页 `tabs` 数组恢复 `["settings", "settingsTitle"]`，`MemoryPage` 接收
+   `renderHubPrefs` 并在设置 pane 渲染它（v0.3.23 起；不再用旧的 `MemorySettings` 表单）。
+2. `client.js` 笔记页：新增 `showSettings` 状态与列表顶部「笔记设置」按钮，打开时在
+   `dn-editorpane` 里渲染 `SettingsPanel`；选中笔记会收起；中英文新增 `page.settings`。
+3. `tools/client-hub-tail.js`：`HubPrefsPanel` 改为按 `PREF_GROUPS` 分组渲染（`keys`/`intro`），
+   记忆设置挂进记忆页设置标签，会话设置放进「会话」页底部可折叠卡片，数据保险库设置放进
+   `VaultCard` 内部的「备份设置」，中心「记忆中枢设置」只保留 `PREF_GROUPS.general`。
+   v0.3.24：记忆组加 `enableUserScope`、`autoSummarizeMaxTokens`，通用组加 `recallEnabled`、
+    `recallInjectReminder`、`recallDedupe` 与对应中英文标签。
+   v0.3.25：`VaultCard` 显示目录来源（`dirSource`）、可写状态（`writable`）、`lastError`，
+   增加「存储位置」输入与「保存位置」按钮（`set-dir`）；`vaultDesc` 去掉写死的固定盘符文案。
+   注意：`tools/build-client.mjs` 以当前 `client.js` 作为源切分两个 mount 函数，以上改动
+   保留在 `client.js` 的 amBody/ntBody 与 tail 中，改完必须重新拼装。
+
+## 其他自有模块（非上游，无需补丁）
+
+`index.js`、`lib/session-views.js`、`lib/session-cleanup-host.js`、`lib/session-history-host.js`、
+`lib/auto-handoff-host.js`、`lib/recall-check-host.js`、
+`lib/instructions-host.js`、`lib/hub-settings.js`、`lib/http-guards.js`、
+`lib/vault-host.js`（v0.3.21 数据保险库；v0.3.25 默认目录改为 OS 每用户数据目录
+`defaultVaultDir()` + 可写/路径校验 + `set-dir` 动作 + 状态字段 `dirSource/configuredDir/writable/dirError`）。

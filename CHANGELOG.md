@@ -1,0 +1,198 @@
+# 更新日志（CHANGELOG）
+
+本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
+详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
+
+## 0.3.26 — 2026-12-17
+
+- 公开仓库前的脱敏版本：文档、注释与测试夹具不再包含个人机器的绝对路径、盘符、工作区名或特定本地插件目录名，示例改用占位符（`<DSH_HOME>`、`<WORKSPACE>`、`<vault>`）。
+- 保险库 `home-extra` 的跳过规则改为通用规则：任意 `*.log`、`data/` 下任意 `bin/` 目录与 `cache.db` 都跳过；不再单独按名字排除某个本地插件目录。
+- 其余行为与 0.3.25 相同；全量 81 条测试通过。
+
+## 0.3.25 — 2026-12-17
+
+- 保险库默认位置改为跨机稳定的每用户数据目录，与盘符 / DSH_HOME 位置无关：Windows `%LOCALAPPDATA%\dsh-memory-hub\vault`，macOS `~/Library/Application Support/dsh-memory-hub/vault`，Linux `$XDG_DATA_HOME/dsh-memory-hub/vault`（缺省 `~/.local/share`）。想沿用旧目录或改放别处时，用 profile 配置 `backup.dir` 显式声明即可。
+- `resolveVaultDir`：显式 `backup.dir` → 环境变量 `DSH_MEMORY_HUB_VAULT_DIR` → 默认目录；支持 `~` 展开；新增 `defaultVaultDir()`、`vaultDirSource()`。
+- 启动校验：`validateVaultDir()` 拒绝空/相对路径、盘符根，以及等于或位于记忆库、笔记库、DSH_HOME 内的目录；`probeVaultDirWritable()` 建目录并做写删探针。校验失败或不可写时不再静默：`init()` 记录 `lastError` 并 warn，`takeSnapshot` 直接拒绝且不抛到宿主。状态接口新增 `dirSource`、`configuredDir`、`writable`、`dirError`。
+- 保险库 API 新增 `set-dir` 动作：校验目标（绝对路径/`~`、不在禁用区、可写）后经 configEditor 写入 profile 的 `backup.dir`（空字符串清除该键回默认），保留其它配置字段；没有 configEditor 时返回 400，不假装保存成功。
+- 前端：保险库卡片显示目录来源、可写状态与 `lastError`；新增「存储位置」输入与「保存位置」按钮；`vaultDesc` 中英文去掉写死的磁盘路径文案，改为说明三平台默认目录。
+- 同类问题修复：`notes.rootDir` 指向不存在的盘符时（profile 被带到没有该盘的机器），笔记 API 返回明确错误并提示去「笔记设置」改目录，不再静默显示空笔记库；`notes.rootDir`、`DSH_NOTES_DIR` 的 `~` 展开兼容 `~\`。其它默认路径（memory、sessions、attachments、storages、recall 报告、handoff、instructions）本来就由运行时的 DSH_HOME / homedir / cwd 推导，无盘符写死，未改。
+- 测试：更新 vault.test.js 的默认路径、校验、不可写与 set-dir 用例，新增 `test/portability.test.js`；全量 81 条通过。
+
+## 0.3.24 — 2026-12-17
+
+- 运行时可调项新增 5 项（写入 `hub-settings.json`，保存后立即生效）：
+  - 记忆页「设置」：`enableUserScope`（是否启用 user 级记忆；关闭后 `memory_write` 的 user 作用域被拒、注入索引不含用户记忆、自动固化降级为 project）、`autoSummarizeMaxTokens`（自动固化输出 token 上限，64–131072，默认 2048）。
+  - 设置页：`recallEnabled`（是否启用每轮 `turn/end` 与压缩时点的自动自检；手动 `recall_check` 仍可用）、`recallInjectReminder`（发现遗漏时是否向下一轮注入提醒；关闭后仍写报告）、`recallDedupe`（同一会话内已提醒过的候选是否重复提醒）。
+- profile 配置里的 `enableUserScope`、`autoSummarizeMaxTokens`、`recall.enabled` / `recall.injectReminder` / `recall.dedupe` 作为这 5 项的默认值：未覆盖时生效值与界面都跟随 profile，点「恢复默认」回到 profile 值而非硬编码默认值。`createHubSettings(file, { defaults })` 新增 defaults 入参（只收合法字段）。
+- auto-memory 把 `enableUserScope` 与 `autoSummarizeMaxTokens` 加入 `SETTABLE_FIELDS`，经既有 onChange 订阅热更新 live 配置；recall-check 的三个开关改为每次现读 `hubSettings.values()`，不再启动时读一次。
+- 面板中英文新增 5 个标签：记忆页设置加 `prefsEnableUserScope`、`prefsAutoSummarizeMaxTokens`，设置页（通用组）加 `prefsRecallEnabled`、`prefsRecallInjectReminder`、`prefsRecallDedupe`。`client.js` 重新拼装（519,922 字节）。
+- 路径类（`memoryDir`、`backup.dir`、`recall.memoryDir/notesDir`）不在面板开放编辑；`notes.rootDir` 维持笔记设置面板的既有入口。
+- 新增 `test/runtime-settings.test.js`（6 条）；全量 77 条测试通过。
+
+## 0.3.23 — 2026-12-17
+
+- 设置按归属分栏，不再全部堆在「设置」页：
+  - 「记忆」页恢复内层「设置」标签，放到该标签下的设置包括：注入预算 `maxBytes`、最低重要度 `minImportance`、过期提醒 `staleAfterDays`、自动固化 `autoSummarize` / `autoSummarizeMaxMemories`、外部导入目录 `importSources`、写入上限 `memoryBodyChars` / `memoryDescriptionChars` / `memoryTitleChars`、关键词上限 `memoryKeywordCount` / `memoryKeywordChars`、旧版本快照保留份数 `snapshotLimit`。
+  - 「笔记」页新增「笔记设置」按钮（在「新建」下方），点开后在右侧编辑区显示原来的笔记设置面板（笔记库目录、字号、统计等）；选中任意笔记会自动收起。
+  - 「会话」页底部新增可折叠的「会话设置」：`cleanupDays`（闲置清理默认天数）、`sessionListLimit`（会话列表每页默认条数）。
+  - 「交接」页保持原有交接设置（开关、阈值、冷却）。
+  - 「设置」页改名为「记忆中枢设置」，只保留没有独立栏目归属的通用项（当前为 `recallReportLimit` 自检报告最多条目数）；「数据保险库」卡片保留，并把 `backupEnabled` / `backupKeep` / `backupIntervalMinutes` 收进卡片内可折叠的「备份设置」，与快照状态/立即备份/校验/恢复放在一起；会话指令记忆（AGENTS.md）编辑也在该页。
+- 后端 `hub-settings.json` / `/api/memory-hub/settings` 字段与存储未变，只是前端按归属分流；保存/恢复默认按钮只作用于所属分组的字段。`client.js` 由 `tools/build-client.mjs` 重新拼装（518,844 字节）。
+- 新增 `prefsMemoryIntro` / `prefsSessionsTitle` / `prefsSessionsIntro` / `prefsVaultSettings` / `prefsVaultIntro` 中英文案，通用保存按钮改为「保存设置」。
+
+## 0.3.22 — 2026-12-17
+
+- 数据保险库触发补齐：除记忆/笔记目录外，新增对 `sessions`、`storages`、`attachments` 的递归监听，以及 `DSH_HOME` 顶层和 `profiles` 两级的非递归监听；非记忆目录的变更合并为最多约每 2 分钟一份 `change` 快照（不重置已排定的计时器，避免会话流式写入把旧快照挤掉）。新增正常退出时的 `exit` 快照（`process exit` 同步补拍；插件 dispose 时移除监听）。
+- 读取健壮性：单个文件读取失败时最多重试 3 次；仍失败则把 `dataset/path/error` 写入快照 manifest 的 `skippedFiles` 并把 `complete:false`，不再静默缺文件。`status()` 新增 `lastSuccessAtMs`、`lastSnapshotId`、`lastComplete`、`lastSkipped`，`brief`/`latest` 带 `complete`。`datasetInfo.fileCount` 改为实际读到的文件数。
+- 恢复安全：`verify` 增加完整性判定（`complete:false` 视为失败）；`restore` 在写任何文件前必须先通过逐文件 SHA-256 + contentHash + 完整性校验，否则拒绝；启动时自动恢复会从最新快照向前挑选第一份校验通过的快照（同路径优先、否则任意最新）。
+- 存储优化：生成新快照时，与上一份快照中同 `dataset/path`、同 `sha256`、同 `size` 的未变文件用硬链接（NTFS 同卷）代替再次复制；`hardlinked` 计数随 `takeSnapshot` 结果返回，链接失败自动回退为普通复制。两份快照仍各自可独立 `verify`。
+- `/api/memory-hub/vault` 返回仍保持 `ok/dir/...` 结构，只是多出上述状态字段；原有 14 条 vault 测试全部保留，另加 5 条新测试（全量 71 条）。
+
+## 0.3.21 — 2026-12-17
+
+- 数据保险库扩到整个 `DSH_HOME`（排除 node_modules、cache/plugins、*.log、data/ 下的 bin/ 与 cache.db 等可重建内容）：新增数据集 `sessions`、`storages`、`attachments`、`profiles`（不含 node_modules）、`home-extra`（顶层凭据与设置、data/ 下的配置、channel-pack 等）。会话/附件/配置不再只靠 DSH 安装目录里的那一份。
+- 修 `resolveVaultDir` 的真实盘符判定：`DSH_HOME` 可能是指向别的盘的 Junction，必须先 `realpath` 再取盘符，否则默认保险库会落到链接所在盘。（该默认规则在 0.3.25 被每用户数据目录取代。）
+- 自动恢复在同路径快照找不到时退回任意最新快照（兼容 `DSH_HOME` / memoryDir 迁移后旧快照的 memoryDir 仍是旧路径的情况）。
+
+## 0.3.20 — 2026-12-17
+
+- 新增「数据保险库」：应对升级覆盖安装目录 / `$DSH_HOME` 被清空导致记忆丢失（2026-12-17 的 DSH 0.3.0 升级事故）。
+  - 启动、记忆/笔记写入后 1.5 秒（fs.watch 防抖）、每 N 分钟定时（默认 5）以及手动「立即备份」时，把 `memoryDir`（各作用域桶、`.history`、设置）、notes 目录与用户全局 AGENTS.md 打包成带 manifest + 逐文件 SHA-256 的快照，写到 DSH 安装目录与 `$DSH_HOME` 之外的保险库。0.3.20–0.3.24 默认放在 DSH_HOME 所在盘符根目录的 `dsh-memory-hub-backup/snapshots/<id>/`（0.3.25 起改为每用户数据目录）；可用 `config.backup.dir` 或环境变量 `DSH_MEMORY_HUB_VAULT_DIR` 指定。
+  - 内容未变不重复写（contentHash 去重）；保留最近 `backupKeep` 份（默认 30）；根级注入审计流水 `audit.jsonl` / `search-usage.jsonl` 不进快照。
+  - 启动自检：`memoryDir` 里没有任何 `.md` 且初始化标记 `.memory-hub-vault.json` 不存在（怀疑被升级清空或整个目录误删）→ 自动从最新同路径快照恢复。恢复 memory 全部文件、补齐缺失的全局 AGENTS.md；notes 只在完全为空时恢复（不覆盖现有笔记）。用户主动 `memory_delete_all` 后标记仍在 → 不会自动复活被删记忆。
+  - 手动恢复先给当前状态拍 `pre-restore` 快照（不丢当前内容）。
+  - 新路由 `GET/POST /api/memory-hub/vault`（status / snapshot / verify / restore），仅 loopback；面板「设置」页新增「数据保险库」卡片（立即备份、校验最新备份、二次确认恢复）。
+  - `hub-settings.json` 新增 `backupEnabled`、`backupKeep`、`backupIntervalMinutes` 三项体验设置。
+- 新增 `lib/vault-host.js` 与 `test/vault.test.js`（10 条）；全量 62 条。
+
+## 0.3.17 — 2026-12-17
+
+- 适配 DSH 0.3：peerDependencies 上界放宽至 0.4，验证绑定 API（dsh-tools defineTool/register、dsh-llm BlockAssembler/createUserMessage、dsh-home-paths resolveDshHome、dsh-atomic-write withFileLock/writeFileAtomic）在 0.3.0-rc.3 仍存在。
+
+## 0.3.16 — 2026-12-17
+
+- 设置收口为唯一入口与唯一文件：
+  - `hub-settings.json` 支持布尔与字符串数组字段，并入原记忆模块的 6 项可调设置（`maxBytes`、`minImportance`、`staleAfterDays`、`autoSummarize`、`autoSummarizeMaxMemories`、`importSources`），共 15 项。
+  - 启动时把旧 `<记忆根>/settings.json` 的合法值并入 `hub-settings.json`，旧文件改名为 `settings.json.migrated` 留档；记忆模块的 `/api/auto-memory/config.*` 读写改走共享设置，并即时同步 live 配置。
+  - 面板「设置」页体验设置卡片按字段类型渲染（数字 / 复选 / 多行目录列表）；嵌入记忆页的「设置」标签已移除。
+  - `memory_*` 工具描述、参数描述与报错文案统一为中文。
+- 修正：审计日志（audit.jsonl / search-usage.jsonl）本就有 1MB 上限、超限保留尾部一半，无需再改。
+- 新增 `PATCHES.md` 与 `tools/check-vendor-patches.mjs`：记录并校验对上游 vendor 文件的自有改动。
+- 新增 2 条测试（全量 51 条）。
+
+## 0.3.15 — 2026-12-17
+
+- 新增「体验设置」（面板「设置」页）：`GET/POST /api/memory-hub/settings`，覆盖值存 `<记忆根>/hub-settings.json`，保存后立即生效：
+  - 记忆写入上限：正文 2000 / 描述 160 / 标题 80 / 关键词个数 5 / 关键词长度 24，均可调（有合法范围校验）。
+  - 旧版本快照保留份数（默认 10，0 = 不保存）。
+  - 闲置会话清理默认天数（默认 30）。
+  - 会话列表每页默认条数（默认 8）。
+  - 自检报告最多条目数（默认 40）。
+- `index.js` 把共享设置句柄注入 auto-memory / recall-check / session-history / session-cleanup；客户端设置页新增「体验设置」卡片（中英双语）。
+- 新增 3 条测试（全量 49 条）。
+
+## 0.3.14 — 2026-12-17
+
+- 快照目录不堆积：`rebuildIndex` 时清理没有对应记忆文件的孤儿 `.history/<name>/` 目录（记忆被删除/改名/手工删文件后残留）；`clear`（删除全部记忆）时一并移除该作用域 `.history`。每个记忆的快照仍保留最近 10 份上限。
+
+## 0.3.13 — 2026-12-17
+
+- 信息丢失防护升级：
+  - `memory_write` 超长字段（正文 2000 字符、description 160、title 80、keywords 5 个×24 字符）从静默截断改为明确报错且不落盘。
+  - 同名更新覆盖前把旧正文保存到同作用域 `.history/<name>/`（每个记忆保留最近 10 份）；`memory_read` 的 `includeHistory` 输出新增 `snapshots` 列表并可在返回文本中看到。`list` 索引不扫描该子目录。
+  - 闲置会话清理改为 fail-closed：收藏文件或查看记录文件损坏/格式异常时中止扫描并返回 500，不再当空集处理；POST 删除同样中止。
+  - 查看记录读取不再把损坏文件当空表；`recordSessionViews` 改为文件锁内读改写并抛错，不覆盖损坏文件；查看上报调用方改为 await。
+  - 会话活动时间递归统计会话目录内全部子目录文件（此前只看第一层文件）。
+  - 笔记更新、交接设置 `handoff.json` 的读改写改为文件锁内完成。
+  - 插件入口对 7 个子模块逐个 try/catch 挂载，单个模块失败不再阻断其余模块。
+- 新增 `test/hardening.test.js`（5 条）。
+
+## 0.3.12 — 2026-12-17
+
+- 新增闲置会话清理（面板「会话」页）：列出未收藏、且 30 天内既没有对话活动也没有被查看/检索的会话；勾选后二次点击确认，调用 `dsh-manage-session` 的 `session-history-purge` 永久删除（不可恢复）。
+- 新增查看记录 `storages/dsh-memory-hub-session-views.json`：从侧栏打开会话（主视图换会话）、记忆中枢面板打开/检索会话都会刷新该会话的查看时间；清理扫描用它判断是否一个月内被看过。
+- 新增工具 `session_cleanup_scan`（只读列候选）与 `session_cleanup_delete`（用户确认后删除，删除前重校验候选资格）。
+- 新增接口：`POST /api/memory-hub/sessions/seen`（记录查看）、`GET/POST /api/memory-hub/sessions/cleanup`（候选扫描 / 确认删除）。
+- 会话历史检索、事件查看、事件读取同时记录查看时间。
+- 修测试：`new-features.test.js` 的 `mount()` 把 `DSH_HOME` 指到临时目录，避免单测把假会话 id 写进真实查看记录。
+
+## 0.3.11 — 2026-12-16
+
+- 新增本 CHANGELOG 并随包发布（`package.json` 的 `files` 加入 `CHANGELOG.md`）。
+- 项目目录只保留当前安装包，历次 `.tgz` 已移到 `logs\memory-hub-archive\tgz\`。
+- 清理 `logs\probe` 中的一次性探针脚本。
+
+## 0.3.10 — 2026-12-16
+
+- 修复记忆自检对「同一调用链的转述写法」反复误报：`isCovered` 比较调用链骨架（剥掉括号参数后比链路），不再把库里已记录的 `record.sessionIds.filter(...)` 及其转述判成未覆盖。
+- `tools/session-recall-check.js` 同步同一修法，两边判断口径一致。
+
+## 0.3.9 — 2026-12-16
+
+- 三处关键写入改为原子写（先写同目录临时文件再整体替换，失败清理残留）：
+  - 交接设置覆盖 `handoff.json`
+  - 交接单 `projects/session-handoff/current.md`
+  - 记忆自检报告 `storages/dsh-recall-check/reports/<session>.md`
+
+## 0.3.8 — 2026-12-16
+
+- 会话历史的四个接口对非法 `cwd` 返回 400（空值表示全部工作区，非空但非绝对路径不再被当成不限范围）。
+- 交接路由 POST 必须声明 `application/json`（否则 415），与指令编辑器一致。
+
+## 0.3.7 — 2026-12-16
+
+- `session_history_events` / `session_history_read` 补齐排除当前会话自身与 subagent 子会话。
+- 压缩时点自检尊重会话记忆模式：`off` 时跳过自动自检。
+- `handoff_now` 在建出新会话后立刻登记待打开状态；首条交接提示注入失败不再留下孤儿会话，界面照常切换。
+- `cwd` 比较统一规范化（容忍尾斜杠与 Windows 盘符大小写）。
+- 抽出共享 HTTP 守卫 `lib/http-guards.js`（写 JSON、读 JSON body、loopback 校验、URL 解析、cwd 比较）。
+
+## 0.3.6 — 2026-12-16
+
+- 独立插件 `dsh-agent-instructions-editor` 0.2.6 退场，其设计参考写入致谢：
+  `THIRD-PARTY-NOTICES.md`、`README.md`、`locale/*.json`、面板「关于与致谢」。
+
+## 0.3.5 — 2026-12-16
+
+- AGENTS.md 指令编辑器对齐 `dsh-agent-instructions` 加载器规则：
+  - 项目根发现：向上找 `.git`，找不到把当前目录自身当根；
+  - 每条链 65536 字节预算；单文件 >1 MiB 标 `tooLarge`、不计预算、禁止修改；同组 trim 后 SHA-1 相同标 `dedupWith`；
+  - 保存带 `expectedMtimeMs` 乐观锁（外部改过返回 409，界面可重新加载或覆盖保存）；
+  - 同进程按路径串行写、临时文件清理、Windows `EPERM` 重试、写后 stat 校验；
+  - POST 必须 `application/json`（否则 415）；
+  - GET 附带 `projects`（已登记工作区），面板可切换目标项目；
+  - 文案改为「新会话保证生效，已开启的会话在下一次文件操作后自动同步」。
+
+## 0.3.4 — 2026-12-16
+
+- 压缩摘要沉淀下线：不再把 `compaction/summary` 写成 `compaction-*` 记忆。
+- 压缩时点改由自检模块跑一次全量扫描并注入「优先补记」提醒。
+- 会话历史面板增加「检索范围：当前工作区 / 全部工作区」；模型工具保持按工作区隔离。
+
+## 0.3.3 — 2026-12-16
+
+- 会话标签选中会话后出现「归入当前工作区」按钮，把未分组会话挂回当前工作区。
+
+## 0.3.2 — 2026-12-16
+
+- 修正交接新建会话的参数：`workspaceId` 与 `cwd` 互斥，有工作区时只传 `workspaceId`（并沿用当前会话的 `agentPreset`），否则回退 `cwd`。
+- 新增补挂路由 `POST /api/memory-hub/handoff {action:'attach', cwd, sessionId}`。
+
+## 0.3.1 — 2026-12-16
+
+- 交接新建会话尝试带上工作区（该版参数写法有误，已在 0.3.2 修正）。
+
+## 0.3.0 — 2026-12-16
+
+- 新增会话历史检索：`/api/memory-hub/sessions*` 路由与 `session_history_search/events/read` 工具。
+- 新增压缩时点自检与 AGENTS.md 指令编辑页；统一面板扩到 6 个标签。
+
+## 0.2.0 — 2026-12-16
+
+- 合并为单一入口「记忆中枢」统一面板（记忆 / 笔记 / 交接 / 设置 / 关于与致谢）。
+- 交接设置写入 `<记忆根目录>/handoff.json`，优先级「旁车覆盖 > profile 配置 > 默认」。
+
+## 0.1.0 — 2026-12-15
+
+- 持久记忆、本地笔记、记忆自检三块合并为一个插件包。

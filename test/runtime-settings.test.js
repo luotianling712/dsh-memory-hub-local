@@ -1,0 +1,329 @@
+// v0.3.24：user 级记忆开关、自动固化 token 上限、自检三开关接入运行时设置。
+// 全部用最小 fake ctx，不启动宿主。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { apply } from '../index.js'
+import { createHubSettings } from '../lib/hub-settings.js'
+
+function fakeCtx(services = {}) {
+  const tools = []
+  const listeners = new Map()
+  const routes = []
+  const ctx = {
+    tools: { register: (tool) => { tools.push(tool); return () => {} } },
+    on: (event, fn) => {
+      listeners.set(event, [...(listeners.get(event) ?? []), fn])
+      return () => {}
+    },
+    effect: (fn) => {
+      if (typeof fn !== 'function') return undefined
+      const result = fn()
+      if (result && typeof result.next === 'function') {
+        const first = result.next()
+        if (first.done === false && typeof first.value === 'function') return first.value
+        return () => {}
+      }
+      return typeof result === 'function' ? result : () => {}
+    },
+    inject: (_services, cb) => { if (typeof cb === 'function') cb(ctx); return () => {} },
+    get: (key) => services[key],
+    systemPrompt: { section: () => {} },
+    webServer: { register: (route) => { routes.push(route); return () => {} } },
+    logger: { warn: () => {}, info: () => {}, error: () => {}, debug: () => {} },
+  }
+  return { ctx, tools, listeners, routes }
+}
+
+function mount(overrides = {}, services = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-memory-hub-runtime-'))
+  const memory = join(root, 'memory')
+  const notes = join(root, 'notes')
+  const dshHome = join(root, 'dsh-home')
+  mkdirSync(memory, { recursive: true })
+  mkdirSync(notes, { recursive: true })
+  mkdirSync(join(dshHome, 'storages'), { recursive: true })
+  const oldEnv = process.env.DSH_HOME
+  process.env.DSH_HOME = dshHome
+  const harness = fakeCtx(services)
+  apply(harness.ctx, {
+    ...overrides,
+    memoryDir: memory,
+    notes: { rootDir: notes },
+    recall: { memoryDir: memory, notesDir: notes, ...(overrides.recall ?? {}) },
+    backup: { dir: join(root, 'vault') },
+  })
+  return {
+    root, memory, notes, dshHome, ...harness,
+    restore: () => { if (oldEnv === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldEnv },
+  }
+}
+
+async function waitFor(predicate, timeoutMs = 2000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    const value = predicate()
+    if (value) return value
+    await new Promise((resolve) => setTimeout(resolve, 15))
+  }
+  return undefined
+}
+
+async function callRoute(route, { method = 'GET', url, body } = {}) {
+  const req = {
+    method,
+    url: url ?? route.path,
+    headers: { host: '127.0.0.1:11878' },
+    socket: { remoteAddress: '127.0.0.1' },
+  }
+  if (body !== undefined) {
+    req[Symbol.asyncIterator] = async function* () {
+      yield Buffer.from(JSON.stringify(body), 'utf8')
+    }
+  }
+  let status = 0
+  let raw = ''
+  const res = { writeHead(value) { status = value }, end(value) { raw = String(value ?? '') } }
+  route.handler(req, res)
+  await waitFor(() => raw !== '')
+  return { status, body: raw === '' ? null : JSON.parse(raw) }
+}
+
+const NEW_FIELDS = {
+  enableUserScope: true,
+  autoSummarizeMaxTokens: 2048,
+  recallEnabled: true,
+  recallInjectReminder: true,
+  recallDedupe: true,
+}
+
+test('v0.3.24：新增 5 项运行时设置——默认值/范围/类型校验/持久化/null 恢复默认', async () => {
+  const h = mount()
+  try {
+    const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+    const g = await callRoute(route)
+    assert.equal(g.status, 200)
+    for (const [key, value] of Object.entries(NEW_FIELDS)) assert.equal(g.body.values[key], value, key)
+    assert.equal(g.body.fields.autoSummarizeMaxTokens.kind, 'integer')
+    assert.equal(g.body.fields.autoSummarizeMaxTokens.min, 64)
+    assert.equal(g.body.fields.autoSummarizeMaxTokens.max, 131072)
+    assert.equal(g.body.fields.autoSummarizeMaxTokens.step, 64)
+
+    for (const bad of [
+      { autoSummarizeMaxTokens: 63 },
+      { autoSummarizeMaxTokens: 131073 },
+      { autoSummarizeMaxTokens: 2048.5 },
+      { enableUserScope: 'yes' },
+      { recallEnabled: 1 },
+      { recallInjectReminder: 'false' },
+    ]) {
+      const r = await callRoute(route, { method: 'POST', body: { patch: bad } })
+      assert.equal(r.status, 400, JSON.stringify(bad))
+    }
+
+    const patch = {
+      enableUserScope: false,
+      autoSummarizeMaxTokens: 4096,
+      recallEnabled: false,
+      recallInjectReminder: false,
+      recallDedupe: false,
+    }
+    const saved = await callRoute(route, { method: 'POST', body: { patch } })
+    assert.equal(saved.status, 200)
+    for (const [key, value] of Object.entries(patch)) assert.equal(saved.body.values[key], value, key)
+    const disk = JSON.parse(readFileSync(join(h.memory, 'hub-settings.json'), 'utf8'))
+    for (const [key, value] of Object.entries(patch)) assert.equal(disk[key], value, key)
+
+    const reset = await callRoute(route, {
+      method: 'POST',
+      body: { patch: { enableUserScope: null, autoSummarizeMaxTokens: null, recallEnabled: null, recallInjectReminder: null, recallDedupe: null } },
+    })
+    assert.equal(reset.status, 200)
+    for (const [key, value] of Object.entries(NEW_FIELDS)) assert.equal(reset.body.values[key], value, key)
+    const disk2 = JSON.parse(readFileSync(join(h.memory, 'hub-settings.json'), 'utf8'))
+    assert.equal(Object.keys(disk2).length, 0)
+  } finally {
+    h.restore()
+  }
+})
+
+test('v0.3.24：profile 配置是默认基线——未覆盖时 values 跟随 profile，null 恢复回 profile 值', async () => {
+  const h = mount({
+    enableUserScope: false,
+    autoSummarizeMaxTokens: 4096,
+    recall: { enabled: false, injectReminder: false, dedupe: false },
+  })
+  try {
+    const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+    const g = await callRoute(route)
+    assert.equal(g.body.values.enableUserScope, false)
+    assert.equal(g.body.values.autoSummarizeMaxTokens, 4096)
+    assert.equal(g.body.values.recallEnabled, false)
+    assert.equal(g.body.values.recallInjectReminder, false)
+    assert.equal(g.body.values.recallDedupe, false)
+
+    const saved = await callRoute(route, { method: 'POST', body: { patch: { enableUserScope: true } } })
+    assert.equal(saved.body.values.enableUserScope, true)
+    const reset = await callRoute(route, { method: 'POST', body: { patch: { enableUserScope: null } } })
+    assert.equal(reset.body.values.enableUserScope, false)
+  } finally {
+    h.restore()
+  }
+})
+
+test('v0.3.24：enableUserScope 运行时热生效——关掉立即拒绝 user 作用域写入，打开立即允许', async () => {
+  const h = mount()
+  try {
+    const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+    const write = h.tools.find((t) => t.name === 'memory_write')
+    const exec = { agent: { session: { id: 'sess', header: { cwd: h.root } } } }
+    const base = { name: 'scope-switch-test', description: 'd', type: 'project', body: 'BODY_FOR_SCOPE_SWITCH', scope: 'user' }
+
+    await write.execute(base, exec)
+
+    let saved = await callRoute(route, { method: 'POST', body: { patch: { enableUserScope: false } } })
+    assert.equal(saved.status, 200)
+    await assert.rejects(write.execute({ ...base, name: 'scope-switch-blocked' }, exec), /user scope is disabled/)
+
+    saved = await callRoute(route, { method: 'POST', body: { patch: { enableUserScope: true } } })
+    assert.equal(saved.status, 200)
+    await write.execute({ ...base, name: 'scope-switch-again' }, exec)
+
+    saved = await callRoute(route, { method: 'POST', body: { patch: { enableUserScope: null } } })
+    assert.equal(saved.body.values.enableUserScope, true)
+  } finally {
+    h.restore()
+  }
+})
+
+test('v0.3.24：autoSummarizeMaxTokens 立即同步到记忆 live 配置（config.get 可见 override/恢复 profile）', async () => {
+  const fetches = []
+  const h = mount({ autoSummarizeMaxTokens: 4096 }, {
+    connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } },
+  })
+  try {
+    const cfgGet = fetches.find((f) => f.path === '/api/auto-memory/config.get')
+    assert.ok(cfgGet, 'memory config.get route should be registered')
+    const read = async () => (await cfgGet.fetch(new Request('http://127.0.0.1/api/auto-memory/config.get'))).json()
+    const before = await read()
+    assert.equal(before.effective.autoSummarizeMaxTokens, 4096)
+    assert.equal(before.sources.autoSummarizeMaxTokens, 'profile')
+
+    const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+    const saved = await callRoute(route, { method: 'POST', body: { patch: { autoSummarizeMaxTokens: 8192 } } })
+    assert.equal(saved.status, 200)
+    const after = await read()
+    assert.equal(after.effective.autoSummarizeMaxTokens, 8192)
+    assert.equal(after.sources.autoSummarizeMaxTokens, 'override')
+
+    const reset = await callRoute(route, { method: 'POST', body: { patch: { autoSummarizeMaxTokens: null } } })
+    assert.equal(reset.status, 200)
+    const back = await read()
+    assert.equal(back.effective.autoSummarizeMaxTokens, 4096)
+    assert.equal(back.sources.autoSummarizeMaxTokens, 'profile')
+  } finally {
+    h.restore()
+  }
+})
+
+test('v0.3.24：自检三开关运行时生效——recallEnabled 关自动自检、injectReminder 只写报告不注入、dedupe 控制重复提醒', async () => {
+  const injected = []
+  const h = mount({}, { agents: { get: () => ({ inject: (message) => injected.push(message) }) } })
+  try {
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = [{
+      type: 'assistant/message',
+      seq: 1,
+      time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '这套取数流程必须走 `frobnicateWidget(42)`，否则会漏项。' }] } },
+    }]
+    const session = { id: 'session-rt01', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const fire = (type) => {
+      for (const listener of listeners) {
+        listener(session, { type, seq: 9, time: Date.now(), data: type === 'compaction/summary' ? { summary: [{ type: 'text', text: '摘要' }] } : {} })
+      }
+    }
+    const reportFile = join(h.dshHome, 'storages', 'dsh-recall-check', 'reports', 'session-rt01.md')
+    const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+    const patch = async (value) => {
+      const r = await callRoute(route, { method: 'POST', body: { patch: value } })
+      assert.equal(r.status, 200)
+      return r
+    }
+
+    // 1. recallEnabled=false：turn/end 不跑自动自检、不写报告；手动 recall_check 仍可用
+    await patch({ recallEnabled: false })
+    fire('turn/end')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(injected.length, 0)
+    assert.equal(existsSync(reportFile), false)
+    const manual = h.tools.find((t) => t.name === 'recall_check')
+    const text = await manual.execute({}, { agent: { session } })
+    assert.match(String(text), /frobnicateWidget/)
+    assert.equal(existsSync(reportFile), true)
+
+    // 2. recallEnabled=true 且 injectReminder=false：跑自检并写报告，但不注入提醒
+    await patch({ recallEnabled: true, recallInjectReminder: false })
+    fire('turn/end')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(injected.length, 0)
+
+    // 3. 打开 injectReminder，dedupe=true：该候选已在同一会话提醒过 → 不重复注入
+    await patch({ recallInjectReminder: true })
+    fire('turn/end')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(injected.length, 0)
+
+    // 4. 关闭 dedupe：同一会话同一候选再次注入
+    await patch({ recallDedupe: false })
+    fire('turn/end')
+    const message = await waitFor(() => injected.find((item) => String(item?.content?.[0]?.text ?? '').includes('frobnicateWidget')))
+    assert.ok(message, '关闭 dedupe 后应再次注入自检提醒')
+    assert.match(String(message.content[0].text), /\[记忆自检\]/)
+    assert.match(String(message.source?.kind ?? ''), /dsh-recall-check/)
+
+    // 5. dedupe=false 时再来一轮仍会注入
+    const before = injected.length
+    fire('compaction/summary')
+    const second = await waitFor(() => injected.length > before)
+    assert.ok(second, 'dedupe=false 时 compaction 时点也应再次注入')
+  } finally {
+    h.restore()
+  }
+})
+
+test('v0.3.24：createHubSettings defaults 参数只收合法字段，非法值退回静态默认', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-memory-hub-baseline-'))
+  const file = join(dir, 'hub-settings.json')
+  const s = createHubSettings(file, {
+    defaults: {
+      autoSummarizeMaxTokens: 8192,
+      enableUserScope: false,
+      recallEnabled: 'bad',
+      recallDedupe: false,
+      unknown: 1,
+    },
+  })
+  const v = s.values()
+  assert.equal(v.autoSummarizeMaxTokens, 8192)
+  assert.equal(v.enableUserScope, false)
+  assert.equal(v.recallEnabled, true)
+  assert.equal(v.recallDedupe, false)
+  assert.equal('unknown' in v, false)
+
+  let r = await s.update({ autoSummarizeMaxTokens: 1024 })
+  assert.equal(r.ok, true)
+  assert.equal(r.values.autoSummarizeMaxTokens, 1024)
+  r = await s.update({ autoSummarizeMaxTokens: null })
+  assert.equal(r.ok, true)
+  assert.equal(r.values.autoSummarizeMaxTokens, 8192)
+
+  r = await s.update({ recallEnabled: 'bad' })
+  assert.equal(r.ok, false)
+  r = await s.update({ unknown: 1 })
+  assert.equal(r.ok, false)
+})

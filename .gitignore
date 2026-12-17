@@ -1,0 +1,15 @@
+# installed dependencies (restore with pnpm/npm install against DSH peer packages)
+node_modules/
+
+# local rollback copies and built package artifacts (rebuildable with npm pack)
+backup-*/
+*.tgz
+
+# logs and editor / OS noise
+*.log
+.DS_Store
+Thumbs.db
+
+# never commit local credentials
+.env
+.env.*

@@ -1,0 +1,9 @@
+# dsh-memory-hub-local 组合包贡献的配置层。
+# 一个插件包同时提供持久记忆、本地笔记、记忆完整性自检与自动会话交接，
+# 前端合并为单一「记忆中枢」界面。
+# 整合并改写了 dsh-auto-memory（AskTheWay，MIT）与 @sivancola/dsh-note（Sivan，MIT），
+# 版权与许可全文见同包 THIRD-PARTY-NOTICES.md。
+# config 省略,走插件 schema 默认值(用户经 profile patch 按 id 整表覆盖)。
+- insert:
+    - id: memory-hub
+      name: dsh-memory-hub-local

@@ -1,0 +1,172 @@
+# dsh-memory-hub-local
+
+持久记忆、本地 Markdown 笔记、记忆完整性自检与自动会话交接合并成的单个 DSH 插件包，
+对外只有一个侧栏入口和一块统一面板——**记忆中枢**。
+
+## 统一界面
+
+侧栏只保留「记忆中枢」一个入口，点开后是单个主面板，顶部标签切换：
+
+| 标签 | 内容 |
+|---|---|
+| 记忆 | 持久记忆库、注入审计、维护建议与「设置」标签（记忆注入预算、user 级记忆开关、写入上限、自动固化与其 token 上限、导入目录、旧版本快照份数） |
+| 笔记 | 笔记列表、编辑器、标签、待办与检索；「笔记设置」按钮（笔记库目录、字号等）在列表顶部 |
+| 会话 | 当前工作区历史会话的全文检索、匹配事件/最近内容；底部「会话设置」含闲置清理天数与会话列表条数 |
+| 交接 | 自动交接的开关、触发比例、Token 阈值、冷却时间；查看当前与历史交接单 |
+| 设置 | 只放没有独立栏目归属的通用设置（自检报告最多条目数，以及每轮自动自检、注入提醒、提醒去重三个开关）；数据保险库状态/操作与「备份设置」；会话指令记忆（AGENTS.md）编辑 |
+| 关于与致谢 | 插件来源与第三方版权/许可声明 |
+
+原有的会话内集成（笔记右侧栏、页脚存为笔记、输入框插入引用、关联笔记等）保持不变。
+记忆页面与笔记页面在切换到其他标签时保持挂载，不丢失编辑状态。
+
+## 子模块
+
+| 模块 | 来源 | 工具 | 主要存储 |
+|---|---|---|---|
+| 持久记忆 | 改写自 `dsh-auto-memory` 1.13.0（AskTheWay，MIT） | `memory_write` / `memory_read` / `memory_list` / `memory_search` / `memory_delete` / `memory_prune` / `memory_delete_all` | `$DSH_HOME/memory` |
+| 本地笔记 | 改写自 `@sivancola/dsh-note` 0.2.0（Sivan，MIT） | `note_write` / `note_read` / `note_list` / `note_search` | `notes.rootDir`，默认 `<工作目录>/notes` |
+| 记忆自检 | 本地新增（源自 `dsh-recall-check`） | `recall_check` | 报告写入 `$DSH_HOME/storages/dsh-recall-check/reports/` |
+| 自动会话交接 | 本地新增 | `handoff_now` | `<工作目录>/projects/session-handoff/current.md`，路由 `/api/memory-hub/handoff` |
+| 会话历史检索 | 本地新增，使用宿主 `ctx.sessionQuery` | `session_history_search` / `session_history_events` / `session_history_read` | 宿主 SQLite FTS5 会话索引；路由 `/api/memory-hub/sessions*` |
+| 会话指令记忆 | 本地新增，读写 `dsh-agent-instructions` 候选文件 | 无（仅设置页编辑） | `~/.dsh/AGENTS.md`、`~/.agents/AGENTS.md`、工作区指令链；路由 `/api/memory-hub/instructions` |
+
+各模块各有独立文件作用域（`lib/auto-memory-host.js`、`lib/note-host.js`、`lib/recall-check-host.js`、
+`lib/auto-handoff-host.js`），入口 `index.js` 只做依赖合并、配置汇总与各份 `apply` 的挂载。
+前端 `client.js` 由 `tools/build-client.mjs` 从现有 bundle 切回两份 mount 函数体，再接上
+`tools/client-hub-tail.js` 的统一外壳生成。
+
+## 明确的第三方致谢
+
+本插件不是纯原创：它把两份他人作品改写并合并了进来。
+
+- **持久记忆**：`dsh-auto-memory` 1.13.0，作者 **AskTheWay**，MIT 许可，
+  https://github.com/AskTheWay/dsh-auto-memory —— 记忆后端、`memory_*` 工具、
+  `/api/auto-memory` 路由与记忆界面。
+- **本地笔记**：`@sivancola/dsh-note` 0.2.0，作者 **Sivan（SivanCola）**，MIT 许可，
+  https://github.com/SivanCola/dsh-note —— 笔记后端、`note_*` 工具、
+  `/api/dsh-note` 路由、笔记界面与右侧栏/会话集成。
+- **指令编辑器设计参考**：`dsh-agent-instructions-editor` 0.2.6，作者 **MaRi23333**，
+  Apache-2.0 AND MIT 许可，https://github.com/MaRi23333/dsh-agent-instructions-editor ——
+  AGENTS.md 指令编辑器的预算显示、同组去重、项目根发现、保存乐观锁与原子写加固设计参照其实现（独立代码，未复制）。该独立插件已停用移除，功能由记忆中枢承接。
+- 记忆自检、自动交接、会话历史与会话指令编辑为本工作区自研，不来自上述第三方包。
+
+完整版权行与 MIT 许可全文见同目录的 [`THIRD-PARTY-NOTICES.md`](./THIRD-PARTY-NOTICES.md)，
+插件面板的「关于与致谢」标签里也有同样的说明。
+
+## 自动会话交接
+
+上下文压力达到阈值（`handoff.thresholdTokens` 与 `handoff.thresholdRatio` 任一命中）时，
+在 `turn/end` 给当前会话注入一条交接指令，触发生成交接单并调用 `handoff_now`：
+工具把交接单写入 `<工作目录>/projects/session-handoff/current.md`（旧单归档到 `history/`），
+再用 `sessionController.create({ workspaceId, agentPreset })` 新建同工作区会话并注入首条提示，
+最后通过 `/api/memory-hub/handoff` 让前端轮询后自动切换过去。旧会话保留为档案，不再重复触发。
+
+- `workspaceId` 来自 `workspaceRegistry.resolveByPath(cwd)`：宿主只在这一支里调 `workspace.attachSession()`，
+  不带它新会话就没有归属，会落进「未分组」。
+- **`workspaceId` 与 `cwd` 互斥**：`session.create` 同时收到两者会抛
+  `session.create accepts workspaceId or cwd, not both`。有工作区时只传 `workspaceId`（cwd 由 `workspace.path` 决定），
+  没有工作区时才回退传 `cwd`。
+- `agentPreset` 沿用当前会话的 `header.agentPreset`：不带它，新会话会退回默认 preset。
+- 解析失败（目录未注册、`realpath` 报错、服务缺失）时降级为只传 `cwd`，交接照常完成。
+- 补挂历史遗留会话：`POST /api/memory-hub/handoff`，body `{ "action": "attach", "cwd": "<工作目录>", "sessionId": "<会话 id>" }`。
+  宿主会校验会话 header 的 cwd 与工作区 canonical 路径，不一致直接拒绝，不会误挂。
+
+profile 配置是默认值；在记忆中枢「交接」标签里保存的设置写入记忆根目录的
+`handoff.json` 旁车文件作为用户覆盖，合并优先级为「旁车覆盖 > profile 配置 > 插件默认」，
+保存后立即生效；「恢复配置默认值」会删除覆盖、回到 profile 配置。
+
+```yaml
+handoff:
+  enabled: true
+  thresholdRatio: 0.3
+  thresholdTokens: 0
+  cooldownMs: 600000
+```
+
+交接单模板与流程在工作区 `projects/session-handoff/`（`README.md`、`template.md`）。
+
+## 会话历史、压缩时点自检与指令记忆
+
+- **会话历史**：统一面板「会话」标签通过 `/api/memory-hub/sessions*` 调宿主 `ctx.sessionQuery`（SQLite FTS5）：
+  关键词搜索历史会话、查看匹配事件或最近内容、读取事件完整上下文。`sessionQuery` 缺失时对应路由返回 503、标签显示不可用，不影响其他功能。
+  搜索框旁有「检索范围」选择：默认「当前工作区」（带 `cwd` 过滤），可选「全部工作区」（不传 `cwd`，宿主本就支持不传即不限范围）。
+  选中某个会话后，详情区有「归入当前工作区」按钮：调 `POST /api/memory-hub/handoff {action:'attach'}` 把未分组的会话挂回当前工作区（成功后提示工作区名，刷新侧栏可见分组变化）。
+  模型工具 `session_history_search` / `session_history_events` / `session_history_read` 仍按当前会话 `cwd` 精确隔离，只检索同一工作区的历史会话，并排除当前会话自身与 subagent 会话——面板可放宽，工具不放宽。
+  路由侧 cwd 比较统一规范化（`resolve` + 去尾斜杠；Windows 大小写不敏感），容忍尾斜杠与盘符大小写差异。
+- **压缩时点自检**：`compaction/summary` 事件**不再**写 `compaction-*` 记忆（摘要与会话日志里的原文重复，而 `session_history_*` 能直接检索原文）。压缩发生时改由自检模块跑一次全量扫描：`recall_check` 的 `selfCheck` 读 `session.snapshotEvents()`（含被压缩掉的原文），发现未记录的强断言就注入一条「压缩后这些原文不会再回到上下文，请优先补记」的提醒。会话记忆模式为 `off` 时跳过自动自检。
+- **记忆记录的实际触发路径**：每轮 `turn/end` 自检提醒 → 压缩时点补一次自检 → 工作区收尾硬规则（`tools\session-recall-check.js`）；真正的写入始终是 `memory_write` / `note_write`。上游 `dsh-auto-memory` 的 LLM 自动固化（`autoSummarize`，默认 false）与 dreaming 都不是可靠来源，历史上 44 次全部 aborted。
+- **指令记忆**：统一面板「设置」里的「会话指令记忆（AGENTS.md）」读写 `dsh-agent-instructions` 会加载的候选文件：`~/.dsh/AGENTS.md`、`~/.agents/AGENTS.md`，以及项目根到目标工作目录每一层的 `AGENTS.md` / `CLAUDE.md` 与 `.local.md` 叠加层。项目根按加载器语义：向上找 `.git`，找不到就把目标目录自身当根（不再走到盘符根）。写入是原子替换，白名单限定这些候选路径。
+  - **预算与去重（与加载器一致）**：每条链（用户全局 = `~/.dsh` + `~/.agents` 同组；项目链按目录分组）上限 65536 字节，单文件超过 1 MiB 加载器会直接跳过（标记 `tooLarge`，编辑器禁止修改）；同组 trim 后 SHA-1 相同的文件只保留最早一个（标记 `dedupWith`），预算按去重后合计。界面显示全局链 / 项目链已用字节与预算。
+  - **乐观锁**：保存时带 `expectedMtimeMs`（文件存在时的 mtime，或新建时的 `null`），磁盘被外部改过返回 409，界面提供「重新加载 / 覆盖保存」；同进程内按路径串行写，临时文件清理、Windows `EPERM` 重试、写后 stat 校验。
+  - **目标项目切换**：`GET /api/memory-hub/instructions` 附带 `projects`（`workspaceRegistry.list()` 的已登记工作区），界面可切换目标项目，按所选项目计算项目链。
+  - **生效语义**：保存后新会话保证生效；已开启的会话由指令加载器在下一次文件操作后自动同步（工具触达文件的 `tools/result` 触发 `queueProjection`）。
+  - 设计参考 `dsh-agent-instructions-editor` 0.2.6（Apache-2.0 AND MIT，作者 MaRi23333）与 `dsh-agent-instructions` 加载器源码；本实现为独立代码。
+
+## 数据保险库（防升级丢失）
+
+一次 DSH 升级事故中，安装程序覆盖了 DSH 安装目录，而 `~/.dsh`（Junction）指向其中的 `dsh` 目录，记忆库连同会话一起被清空。记忆中枢自带的数据保险库现在会把这些数据自动快照到升级覆盖不到的位置：
+
+- **快照范围**（v0.3.21 起覆盖整个 `DSH_HOME`，排除可重建/缓存/大二进制）：记忆根目录（各作用域桶、`.history` 旧版本、`hub-settings.json` / `handoff.json`）、笔记目录、用户全局 `~/.dsh/AGENTS.md` 与 `~/.agents/AGENTS.md`（存在时）、`sessions/`、`storages/`、`attachments/`、`profiles/`（不含 `node_modules`）、顶层凭据与设置，以及 `DSH_HOME` 下其余非缓存的配置/状态文件。不备份：已单独覆盖的目录（`sessions/`、`storages/`、`attachments/`、`profiles/`）、`cache/`、`plugins/`、任意 `node_modules`、`*.log`、`data/` 下的 `bin/` 与 `cache.db`；`memory` 根级的 `audit.jsonl` / `search-usage.jsonl` 仍不进快照。
+- **快照位置**（v0.3.25 起）：默认在每用户数据目录，与盘符 / DSH_HOME 位置无关——Windows `%LOCALAPPDATA%\dsh-memory-hub\vault\`、macOS `~/Library/Application Support/dsh-memory-hub/vault/`、Linux `$XDG_DATA_HOME/dsh-memory-hub/vault/`（缺省 `~/.local/share`）；都在 DSH 安装目录与 `$DSH_HOME` 之外。可用插件配置 `backup.dir`、环境变量 `DSH_MEMORY_HUB_VAULT_DIR`，或面板「数据保险库」→「存储位置」修改（支持 `~`）；想把保险库放到另一块盘，就在 profile 里显式写 `backup.dir`，升级后想沿用旧目录也可以继续指向它。启动时校验目录：空/相对路径、盘符根、等于或位于记忆库/笔记库/DSH_HOME 内的目录会被拒绝；不可写时状态与面板显示 `lastError` 并停用备份，不静默换位置。换机时把旧保险库目录拷到新机可写位置，在「存储位置」填入该路径即可接管旧快照。
+- **触发**：启动时、记忆/笔记目录变化后 1.5 秒（`fs.watch` 防抖）、每 `backupIntervalMinutes` 分钟（默认 5）以及面板「立即备份」。内容没变不重复写；保留最近 `backupKeep` 份（默认 30）；注入审计流水 `audit.jsonl` / `search-usage.jsonl` 不进快照。
+- **v0.3.22 补充**：`sessions` / `storages` / `attachments` 也有递归监听（`DSH_HOME` 顶层与 `profiles` 两级为非递归监听），这些非记忆目录的变更最多约每 2 分钟合并成一份 `change` 快照；正常退出时同步补拍 `exit` 快照。快照中的未变文件跨快照用硬链接去重。
+- **读取失败与完整性**：单文件最多重试 3 次；仍失败则写入 `complete:false` + `skippedFiles`（不再静默略过）。`status()` 提供 `lastSuccessAtMs`、`lastComplete`、`lastSkipped` 等字段供面板/接口检查。
+- **自动恢复**：启动时若记忆目录里没有任何 `.md` 且初始化标记 `.memory-hub-vault.json` 不存在（升级清空 / 整目录误删），自动从最新同路径快照恢复。恢复 memory 的全部文件；缺失的全局 AGENTS.md 只补不覆盖已有文件；笔记只在目录完全为空时恢复（不覆盖现有笔记）。用户主动 `memory_delete_all` 后标记仍在，不会自动复活被删记忆。
+- **v0.3.22 恢复校验**：自动恢复从最新快照向前挑选第一份校验通过的快照，跳过损坏/不完整的；手动恢复前 `restore` 也会先做逐文件 SHA-256 + contentHash + 完整性校验，不通过就拒绝，绝不拿坏快照覆盖现有数据。
+- **手动**：面板「设置」→「数据保险库」可立即备份、校验最新备份（逐文件重算 SHA-256）、二次确认后从最新备份恢复；手动恢复前先给当前状态拍 `pre-restore` 快照。
+- **HTTP**：`GET /api/memory-hub/vault` 查看状态；`POST` body `{action:'snapshot'|'verify'|'restore'|'set-dir'}`（`set-dir` 带 `dir`，空串回默认），仅 loopback。状态里的 `dirSource` 是 `config|env|default`，`writable` 是探针结果，`dirError` / `lastError` 是目录问题。
+- **快照格式**：`<vault>/snapshots/<id>/manifest.json` + `data/<dataset>/<relpath>`；manifest 里每个文件带 sha256/size 与整份 contentHash，可脱离插件校验。
+- **体验设置**：`backupEnabled`、`backupKeep`、`backupIntervalMinutes` 在数据保险库卡片的「备份设置」里调整。
+
+## 配置
+
+`memory_*` 的字段平铺在顶层，与旧 `dsh-auto-memory` 行字段同名，便于从旧配置直接迁移：
+
+```yaml
+- id: memory-hub
+  name: dsh-memory-hub-local
+  config:
+    memoryDir: <DSH_HOME>/memory
+    notes:
+      rootDir: <WORKSPACE>/notes
+    recall:
+      enabled: true
+      injectReminder: true
+    handoff:
+      enabled: true
+      thresholdRatio: 0.3
+      thresholdTokens: 0
+```
+
+`recall.memoryDir` / `recall.notesDir` 留空时跟随 `memoryDir` 与 `notes.rootDir`。
+
+## 运行时设置
+
+面板可调项存在 `<记忆根>/hub-settings.json`（只存显式覆盖值），保存后立即生效。profile 配置里同名/同义的字段是默认值：没保存过覆盖值时生效值与界面都跟随 profile，点「恢复默认」删掉覆盖值后也回到 profile 值，profile 没写才回到内置默认。`enableUserScope`、`autoSummarizeMaxTokens`、`recall.enabled` / `injectReminder` / `dedupe` 即按此规则接入（v0.3.24）。
+
+- 记忆页「设置」：`maxBytes`、`enableUserScope`、`minImportance`、`staleAfterDays`、`autoSummarize`、`autoSummarizeMaxMemories`、`autoSummarizeMaxTokens`、`importSources`、`memoryBodyChars`、`memoryDescriptionChars`、`memoryTitleChars`、`memoryKeywordCount`、`memoryKeywordChars`、`snapshotLimit`。
+- 会话页底部「会话设置」：`cleanupDays`、`sessionListLimit`。
+- 数据保险库「备份设置」：`backupEnabled`、`backupKeep`、`backupIntervalMinutes`。
+- 交接页：`handoff.json` 里的 `enabled` / `thresholdRatio` / `thresholdTokens` / `cooldownMs`（profile 配置作默认）。
+- 设置页：`recallReportLimit`、`recallEnabled`、`recallInjectReminder`、`recallDedupe`。`recallEnabled` 只关每轮与压缩时点的自动自检，手动 `recall_check` 工具仍可用；`recallInjectReminder` 关闭时仍写报告但不注入提醒。
+
+路径类：`backup.dir`（保险库目录）可在数据保险库卡片的「存储位置」里改——保存会写入 profile 配置并重载插件，旧快照留在原处不自动搬，填一个拷过来的旧保险库目录即可接管；`memoryDir`、`recall.memoryDir/notesDir` 仍只在 profile 配置 / 环境变量里设置；`notes.rootDir` 仍由笔记设置面板的既有「笔记库目录」入口管理。`notes.rootDir` 指向的盘符不存在时（例如把 profile 带到没有该盘的机器），笔记页会报明确错误而不是显示空库，去「笔记设置」改成当前机器的目录即可。
+
+## 从旧三插件迁移
+
+旧包可停用后删除；数据目录、工具名、API 路由（`/api/auto-memory`、`/api/dsh-note`）
+保持不变，客户端状态（localStorage 键）也不受影响（旧面板 id 已不再注册，
+笔记相关集成会打开统一的 `memory-hub` 面板并定位到「笔记」标签）。
+旧行的 `config` 若留在 profile patch 里，会因找不到匹配 id 被跳过并给出警告，迁移时删掉即可。
+
+## 测试
+
+```sh
+node --test
+```
+
+`node --test` 会自动发现 `test/` 下的测试文件（node 22 上直接传 `test/` 目录会报 Cannot find module）。
+
+## 授权
+
+本包自身为 MIT（见 `LICENSE`）；整合的第三方作品均为 MIT（见 `THIRD-PARTY-NOTICES.md`）。

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Memory Hub",
+    "description": "Persistent memory, local Markdown notes, recall self-check, automatic session handoff, session-history search, a self-check at context-compaction points and AGENTS.md instruction editing in one plugin behind a single Memory Hub panel (Memory / Notes / Sessions / Handoff / Settings / About & Credits). Memory and notes integrate and adapt dsh-auto-memory (AskTheWay, MIT) and @sivancola/dsh-note (Sivan, MIT); recall, handoff, session history and instruction editing are local additions; the instruction editor follows design elements of dsh-agent-instructions-editor (MaRi23333, Apache-2.0 AND MIT). See THIRD-PARTY-NOTICES.md for full copyright and license texts."
+  }
+}

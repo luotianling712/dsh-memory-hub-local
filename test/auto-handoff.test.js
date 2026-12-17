@@ -1,0 +1,380 @@
+// 自动会话交接测试：上下文压力触发 nudge、handoff_now 落盘与建会话、客户端轮询路由。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { apply } from '../index.js'
+
+function tempRoots() {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-memory-hub-handoff-'))
+  const memory = join(root, 'memory')
+  const notes = join(root, 'notes')
+  mkdirSync(memory, { recursive: true })
+  mkdirSync(notes, { recursive: true })
+  return { root, memory, notes }
+}
+
+function harness({ pressure = null, tokenMeter = null, registry = null, failPrompt = false } = {}) {
+  const dirs = tempRoots()
+  const tools = []
+  const listeners = new Map()
+  const routes = []
+  const prompts = []
+  const creates = []
+  const ctx = {
+    tools: { register: (tool) => { tools.push(tool); return () => {} } },
+    on: (event, fn) => { listeners.set(event, [...(listeners.get(event) ?? []), fn]); return () => {} },
+    effect: (fn) => {
+      if (typeof fn !== 'function') return undefined
+      const result = fn()
+      return typeof result === 'function' ? result : () => {}
+    },
+    inject: (_services, cb) => { if (typeof cb === 'function') cb(ctx); return () => {} },
+    get: (key) => {
+      if (key === 'workingDirectory') return { get: () => dirs.root }
+      if (key === 'tokenMeter') return tokenMeter ?? { contextPressure: () => pressure ?? { pressureTokens: 0, contextWindow: 100 } }
+      if (key === 'sessionController') {
+        return {
+          prompt: async (request) => {
+            if (failPrompt) throw new Error('prompt rejected')
+            prompts.push(request)
+            return { accepted: true }
+          },
+          create: async (request) => {
+            creates.push(request)
+            return { sessionId: 'session-new-' + creates.length }
+          },
+        }
+      }
+      if (key === 'workspaceRegistry') return registry ?? undefined
+      return undefined
+    },
+    systemPrompt: { section: () => () => {} },
+    webServer: { register: (route) => { routes.push(route); return () => {} } },
+    logger: { warn: () => {}, info: () => {}, error: () => {}, debug: () => {} },
+  }
+  apply(ctx, {
+    memoryDir: dirs.memory,
+    notes: { rootDir: dirs.notes },
+    recall: { memoryDir: dirs.memory, notesDir: dirs.notes },
+    backup: { dir: join(dirs.root, 'vault') },
+    handoff: { enabled: true, thresholdRatio: 0.5, thresholdTokens: 0, cooldownMs: 0 },
+  })
+  return { ...dirs, tools, listeners, routes, prompts, creates, ctx }
+}
+
+function emitTurnEnd(h, session) {
+  for (const listener of h.listeners.get('session/event') ?? []) {
+    listener(session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  }
+}
+
+async function waitFor(predicate, timeoutMs = 1000) {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    if (predicate()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error('waitFor timed out')
+}
+
+function callRoute(route, { method = 'GET', body, headers = {} } = {}) {
+  const req = {
+    method,
+    url: '/api/memory-hub/handoff',
+    headers: { host: '127.0.0.1:11878', ...headers },
+    socket: { remoteAddress: '127.0.0.1' },
+    async *[Symbol.asyncIterator]() {
+      if (body !== undefined) yield Buffer.from(JSON.stringify(body))
+    },
+  }
+  let status = 0
+  let raw = ''
+  const res = {
+    writeHead(value) { status = value },
+    end(value) { raw = Buffer.isBuffer(value) ? value.toString('utf8') : String(value ?? '') },
+  }
+  route.handler(req, res)
+  return { get status() { return status }, get body() { return raw ? JSON.parse(raw) : undefined } }
+}
+
+test('上下文压力达到阈值时向当前会话注入交接指令', async () => {
+  const h = harness({ pressure: { pressureTokens: 60, contextWindow: 100 } })
+  const session = { id: 'session-old', header: { cwd: h.root } }
+  emitTurnEnd(h, session)
+  await waitFor(() => h.prompts.length === 1)
+  assert.equal(h.prompts[0].sessionId, 'session-old')
+  assert.ok(h.prompts[0].content[0].text.includes('handoff_now'))
+  assert.equal(h.creates.length, 0)
+})
+
+test('上下文压力未到阈值时不触发交接', async () => {
+  const h = harness({ pressure: { pressureTokens: 30, contextWindow: 100 } })
+  emitTurnEnd(h, { id: 'session-low', header: { cwd: h.root } })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(h.prompts.length, 0)
+})
+
+test('handoff_now 保存交接单、创建新会话并暴露待打开状态', async () => {
+  const h = harness()
+  const tool = h.tools.find((t) => t.name === 'handoff_now')
+  assert.ok(tool, '应注册 handoff_now')
+  const session = { id: 'session-old-1234', header: { cwd: h.root } }
+  const result = await tool.execute({ content: '# 交接单\n\n## 任务\n- 测试交接' }, { agent: { session } })
+  assert.match(result, /session-new-1/)
+  assert.equal(h.creates.length, 1)
+  assert.equal(h.creates[0].cwd, h.root)
+  assert.equal(h.prompts.length, 1)
+  assert.equal(h.prompts[0].sessionId, 'session-new-1')
+  assert.ok(h.prompts[0].content[0].text.includes('projects/session-handoff/current.md'))
+
+  const file = join(h.root, 'projects', 'session-handoff', 'current.md')
+  assert.equal(existsSync(file), true)
+  const written = readFileSync(file, 'utf8')
+  assert.ok(written.includes('测试交接'))
+  assert.ok(written.includes('session-old-1234'), '应自动附加旧会话指针')
+
+  const route = h.routes.find((r) => r.path === '/api/memory-hub/handoff')
+  assert.ok(route, '应注册 handoff 轮询路由')
+  const pending = callRoute(route)
+  await waitFor(() => pending.body !== undefined)
+  assert.equal(pending.status, 200)
+  assert.equal(pending.body.pending.sessionId, 'session-new-1')
+  assert.equal(pending.body.pending.sourceSessionId, 'session-old-1234')
+
+  const consumed = callRoute(route, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:11878' },
+    body: { action: 'consume', sessionId: 'session-new-1' },
+  })
+  await waitFor(() => consumed.body !== undefined)
+  assert.equal(consumed.body.consumed, true)
+  const after = callRoute(route)
+  await waitFor(() => after.body !== undefined)
+  assert.equal(after.body.pending, null)
+})
+
+test('已交接的旧会话不会再次被提醒', async () => {
+  const h = harness({ pressure: { pressureTokens: 90, contextWindow: 100 } })
+  const tool = h.tools.find((t) => t.name === 'handoff_now')
+  const session = { id: 'session-old-done', header: { cwd: h.root } }
+  await tool.execute({ content: '# 交接单' }, { agent: { session } })
+  const before = h.prompts.length
+  emitTurnEnd(h, session)
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(h.prompts.length, before)
+})
+
+test('handoff 设置可通过路由读取、修改、重置并立即生效', async () => {
+  const h = harness()
+  const route = h.routes.find((r) => r.path === '/api/memory-hub/handoff')
+  assert.ok(route)
+  const initial = callRoute(route)
+  await waitFor(() => initial.body !== undefined)
+  assert.equal(initial.body.config.enabled, true)
+  assert.equal(initial.body.config.thresholdRatio, 0.5)
+  assert.equal(initial.body.config.thresholdTokens, 0)
+
+  const saved = callRoute(route, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:11878' },
+    body: { action: 'config', patch: { thresholdRatio: 0.3, thresholdTokens: 70000, cooldownMs: 1000, enabled: true } },
+  })
+  await waitFor(() => saved.body !== undefined)
+  assert.equal(saved.status, 200)
+  assert.equal(saved.body.ok, true)
+  assert.equal(saved.body.config.thresholdRatio, 0.3)
+  assert.equal(saved.body.config.thresholdTokens, 70000)
+  const persisted = JSON.parse(readFileSync(join(h.memory, 'handoff.json'), 'utf8'))
+  assert.equal(persisted.thresholdRatio, 0.3)
+
+  assert.equal(persisted.enabled, true)
+
+  const reset = callRoute(route, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:11878' },
+    body: { action: 'config', patch: { thresholdRatio: null, thresholdTokens: null, cooldownMs: null, enabled: null } },
+  })
+  await waitFor(() => reset.body !== undefined)
+  assert.equal(reset.status, 200)
+  assert.equal(reset.body.config.thresholdRatio, 0.5)
+  assert.equal(reset.body.config.thresholdTokens, 0)
+  assert.equal(reset.body.config.cooldownMs, 0)
+
+  const bad = callRoute(route, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:11878' },
+    body: { action: 'config', patch: { thresholdRatio: 9 } },
+  })
+  await waitFor(() => bad.body !== undefined)
+  assert.equal(bad.status, 400)
+  assert.equal(bad.body.ok, false)
+})
+
+test('handoff 路由 full 视图返回当前交接单与历史', async () => {
+  const h = harness()
+  const dir = join(h.root, 'projects', 'session-handoff')
+  mkdirSync(join(dir, 'history'), { recursive: true })
+  writeFileSync(join(dir, 'current.md'), '# 当前交接单\n', 'utf8')
+  writeFileSync(join(dir, 'history', 'current-old.md'), '# 旧交接单\n', 'utf8')
+  const route = h.routes.find((r) => r.path === '/api/memory-hub/handoff')
+  const req = {
+    method: 'GET',
+    url: `/api/memory-hub/handoff?view=full&cwd=${encodeURIComponent(h.root)}`,
+    headers: { host: '127.0.0.1:11878' },
+    socket: { remoteAddress: '127.0.0.1' },
+  }
+  let status = 0
+  let raw = ''
+  const res = { writeHead(v) { status = v }, end(v) { raw = String(v ?? '') } }
+  route.handler(req, res)
+  await waitFor(() => raw !== '')
+  const body = JSON.parse(raw)
+  assert.equal(status, 200)
+  assert.equal(body.handoff.current, '# 当前交接单\n')
+  assert.equal(body.handoff.history.length, 1)
+  assert.equal(body.handoff.history[0].name, 'current-old.md')
+})
+
+test('handoff_now 首条提示注入失败时仍登记待打开会话，不产生孤儿', async () => {
+  const h = harness({ failPrompt: true })
+  const tool = h.tools.find((t) => t.name === 'handoff_now')
+  const session = { id: 'session-old-promptfail', header: { cwd: h.root } }
+  const result = await tool.execute({ content: '# 交接单' }, { agent: { session } })
+  assert.equal(h.creates.length, 1)
+  assert.match(result, /session-new-1/)
+  assert.match(result, /首条交接提示注入失败/)
+  const route = h.routes.find((r) => r.path === '/api/memory-hub/handoff')
+  const pending = callRoute(route)
+  await waitFor(() => pending.body !== undefined)
+  assert.equal(pending.body.pending.sessionId, 'session-new-1')
+})
+
+test('新会话创建成功后 prompt 失败也会触发界面切换', async () => {
+  const h = harness({ failPrompt: true })
+  const tool = h.tools.find((t) => t.name === 'handoff_now')
+  const session = { id: 'session-old-fail2', header: { cwd: h.root } }
+  await tool.execute({ content: '# 交接单' }, { agent: { session } })
+  const route = h.routes.find((r) => r.path === '/api/memory-hub/handoff')
+  const pending = callRoute(route)
+  await waitFor(() => pending.body !== undefined)
+  assert.equal(pending.body.pending.sourceSessionId, 'session-old-fail2')
+})
+
+test('handoff 路由拒绝跨站请求', async () => {
+  const h = harness()
+  const route = h.routes.find((r) => r.path === '/api/memory-hub/handoff')
+  const req = {
+    method: 'GET',
+    url: '/api/memory-hub/handoff',
+    headers: { host: '127.0.0.1:11878', 'sec-fetch-site': 'cross-site' },
+    socket: { remoteAddress: '127.0.0.1' },
+  }
+  let status = 0
+  let raw = ''
+  const res = { writeHead(v) { status = v }, end(v) { raw = String(v ?? '') } }
+  route.handler(req, res)
+  await waitFor(() => raw !== '')
+  assert.equal(status, 403)
+})
+
+test('handoff_now 带上 cwd 所属工作区与 agent preset', async () => {
+  const registry = {
+    calls: [],
+    resolveByPath: async (path) => {
+      registry.calls.push(path)
+      return { id: 'ws-1', title: 'demo-workspace' }
+    },
+  }
+  const h = harness({ registry })
+  const tool = h.tools.find((t) => t.name === 'handoff_now')
+  const session = { id: 'session-ws', header: { cwd: h.root, agentPreset: 'desktop' } }
+  const result = await tool.execute({ content: '# 交接单\n\n## 任务\n- 工作区' }, { agent: { session } })
+  assert.equal(h.creates.length, 1)
+  // session.create 拒绝同时给 workspaceId 与 cwd，只能二选一
+  assert.equal(h.creates[0].workspaceId, 'ws-1', '新会话应带 workspaceId，避免落进未分组')
+  assert.equal(h.creates[0].cwd, undefined, '带 workspaceId 时不能再传 cwd')
+  assert.equal(h.creates[0].agentPreset, 'desktop', '应沿用当前会话的 agent preset')
+  assert.deepEqual(registry.calls, [h.root])
+  assert.match(result, /demo-workspace/)
+})
+
+test('工作区解析失败时降级为只传 cwd', async () => {
+  const registry = {
+    resolveByPath: async () => {
+      throw new Error('realpath failed')
+    },
+  }
+  const h = harness({ registry })
+  const tool = h.tools.find((t) => t.name === 'handoff_now')
+  const session = { id: 'session-nost', header: { cwd: h.root } }
+  const result = await tool.execute({ content: '# 交接单' }, { agent: { session } })
+  assert.equal(h.creates.length, 1)
+  assert.equal(h.creates[0].workspaceId, undefined)
+  assert.equal(h.creates[0].cwd, h.root)
+  assert.match(result, /session-new-1/)
+  assert.doesNotMatch(result, /已归入工作区/)
+})
+
+test('工作区服务缺失时同样不传 workspaceId', async () => {
+  const h = harness()
+  const tool = h.tools.find((t) => t.name === 'handoff_now')
+  const session = { id: 'session-no-svc', header: { cwd: h.root } }
+  await tool.execute({ content: '# 交接单' }, { agent: { session } })
+  assert.equal(h.creates[0].workspaceId, undefined)
+  assert.equal(h.creates[0].cwd, h.root, '没有工作区时回退到 cwd')
+})
+
+test('attach 路由把未分组的历史会话挂回工作区', async () => {
+  const attached = []
+  const registry = {
+    resolveByPath: async () => ({
+      id: 'ws-1',
+      title: 'demo-workspace',
+      attachSession: async (id) => { attached.push(id) },
+    }),
+  }
+  const h = harness({ registry })
+  const route = h.routes.find((r) => r.path === '/api/memory-hub/handoff')
+  const ok = callRoute(route, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:11878' },
+    body: { action: 'attach', cwd: h.root, sessionId: 'session-orphan' },
+  })
+  await waitFor(() => ok.body !== undefined)
+  assert.equal(ok.status, 200)
+  assert.equal(ok.body.ok, true)
+  assert.equal(ok.body.workspaceId, 'ws-1')
+  assert.deepEqual(attached, ['session-orphan'])
+
+  const missing = callRoute(route, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:11878' },
+    body: { action: 'attach', cwd: h.root },
+  })
+  await waitFor(() => missing.body !== undefined)
+  assert.equal(missing.status, 400)
+  assert.match(missing.body.error, /sessionId/)
+})
+
+test('attach 遇到 header cwd 不匹配时把宿主错误原样返回', async () => {
+  const registry = {
+    resolveByPath: async () => ({
+      id: 'ws-1',
+      title: 'demo-workspace',
+      attachSession: async () => { throw new Error('its cwd resolves to X:\\elsewhere') },
+    }),
+  }
+  const h = harness({ registry })
+  const route = h.routes.find((r) => r.path === '/api/memory-hub/handoff')
+  const bad = callRoute(route, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:11878' },
+    body: { action: 'attach', cwd: h.root, sessionId: 'session-elsewhere' },
+  })
+  await waitFor(() => bad.body !== undefined)
+  assert.equal(bad.status, 400)
+  assert.equal(bad.body.ok, false)
+  assert.match(bad.body.error, /elsewhere/)
+})
