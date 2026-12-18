@@ -13,7 +13,7 @@ import { onHubRuntimeEvent, recordHubRuntimeActivity } from 'dsh-memory-hub-core
  * @typedef {object} Config
  * @property {string} memoryDir 记忆库目录；缺省 $DSH_HOME/memory
  * @property {string} notesDir 笔记库目录；缺省 $DSH_HOME/notes
- * @property {boolean} enabled 自动自检总开关（上下文压缩时 + 自动交接前；每轮结束还须 hub 设置 recallOnTurnEnd=true，默认 false）
+ * @property {boolean} enabled 自动自检总开关（每轮结束 + 上下文压缩时 + 自动交接前；每轮结束自检由 hub 设置 recallOnTurnEnd 控制，v2.6.1 起默认 true）
  * @property {number} reportLimit 单次报告最多列出的候选条数
  * @property {boolean} injectReminder 发现遗漏时是否向下一轮注入提醒
  * @property {boolean} dedupe 同一会话内已提醒过的候选不重复提醒
@@ -339,9 +339,8 @@ export function apply(ctx, config = {}) {
 		if (session.header?.origin === 'subagent' || (session.header?.delegationDepth ?? 0) > 0) return
 		if (memoryModeOf(ctx, session, cfg.memoryDir) === 'off') return
 		if (event.type === 'turn/end') {
-			// v0.5.0: 每轮结束自动自检默认关（hub 设置 recallOnTurnEnd=false）。
-			// 每轮全量重扫的候选多为路径/文件名等现场值；手动 recall_check 与压缩时点自检不受影响。
-			if (!settingFlag('recallOnTurnEnd', false)) return
+			// v2.6.1: 准确性优先——默认每轮结束即自动自检（趁原文还在上下文里）；可显式在 hub 设置 recallOnTurnEnd=false 关闭。
+			if (!settingFlag('recallOnTurnEnd', true)) return
 			selfCheck(session, 'turn/end')
 			return
 		}
@@ -355,7 +354,7 @@ export function apply(ctx, config = {}) {
 		reportedBySession.delete(session.id)
 	})
 
-	console.log('[dsh-recall-check] ready — tool "recall_check" + compaction / 自动交接前自检（turn/end 自动自检默认关，需 recallOnTurnEnd=true）')
+	console.log('[dsh-recall-check] ready — tool "recall_check" + 每轮结束 / compaction / 自动交接前自检（每轮默认开启，可显式关闭 recallOnTurnEnd=false）')
 }
 
 export default apply

@@ -3,6 +3,15 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.6.1 — 2026-12-18
+
+**修订号（默认值变更：`recallOnTurnEnd` 默认开启，准确性优先）**：
+
+- 用户明确要求「按最优方案执行，将 recallOnTurnEnd 打开设置为默认配置」。内置默认 `recallOnTurnEnd` 由 `false` 改为 `true`：每轮回答结束后（`turn/end`）自动跑一次记忆遗漏自检，有未记录的候选时注入提醒（此时原始对话还在上下文里，补记不易失真）；上下文压缩后与自动交接前自检保留作兜底。仍只提醒、不自动写记忆；仍受 `recallEnabled`、`recallInjectReminder`、`recallDedupe`、会话记忆模式 `off` 与子代理过滤约束；可在设置页「记忆」把 `recallOnTurnEnd` 显式关回 `false`。
+- 同步中英文设置标签、`packages/recall-check/lib/recall-check-host.js` 注释/兜底默认（`settingFlag('recallOnTurnEnd', true)`）、README 与 docs/PACKAGES.md 口径；`HUB_SETTING_DEFAULTS_V202` 旧基线不改；根包与 9 个子包版本及相互依赖升 2.6.1。
+- 测试：自有 129/129（runtime-settings 默认改为断言开启 + 显式关回后不再提醒 + compaction 仍自检；before-handoff 用例显式关闭每轮来继续验证兜底）、vendor 299/299、check-vendor-patches 全过；`client.js` 重建（346,738 B，含新标签）；`memory-lint` 0 error。
+- **评分（SCORING v1.3）**：W=1（小修，动工前登记）；v2.6.0→v2.6.1 总分 **79.55→80.05（Δ+0.50）**，准确性 8.5→9.0、成本 7.0→6.5，其余持平；ROI **0.50 分/点**。G1–G7 全过（publishable=true），Δ总分 0.50 <3.0 且 ROI 0.50 <1.5 → **判定「通过门禁但提升过小/性价比过低，作为收尾性提升记录，停止继续启动下一项功能候选」**（本次属用户明确要求，按 SCORING §3 例外执行）。详见 `REVIEW-20261218-v2.6.1.md`、`scores/v2.6.1.json`。
+
 ## 2.6.0 — 2026-12-18
 
 **一般版本更新（`memory_write` 写入查重提示，不阻塞）**：

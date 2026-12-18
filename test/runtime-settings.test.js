@@ -304,7 +304,7 @@ test('v0.3.24：自检三开关运行时生效——recallEnabled 关自动自�
   }
 })
 
-test('v0.5.0：默认只在压缩时自动自检——turn/end 默认不跑不写报告，compaction 仍跑；recallOnTurnEnd 可显式打开每轮', async () => {
+test('v2.6.1：默认每轮回答结束后自动自检（准确性优先）；可显式关闭每轮；compaction 时点仍自动自检', async () => {
   const injected = []
   const h = await mount({}, { agents: { get: () => ({ inject: (message) => injected.push(message) }) } })
   try {
@@ -325,30 +325,30 @@ test('v0.5.0：默认只在压缩时自动自检——turn/end 默认不跑不�
     const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
     const g = await callRoute(route)
     assert.equal(g.body.values.recallEnabled, true)
-    assert.equal(g.body.values.recallOnTurnEnd, false)
-    assert.equal(g.body.fields.recallOnTurnEnd.default, false)
+    assert.equal(g.body.values.recallOnTurnEnd, true)
+    assert.equal(g.body.fields.recallOnTurnEnd.default, true)
 
-    // 默认：每轮结束不自动自检、不写报告
+    // 默认：每轮结束自动自检、写报告并注入提醒（趁原文还在上下文里）
     emit('turn/end')
-    await new Promise((resolve) => setTimeout(resolve, 60))
-    assert.equal(injected.length, 0)
-    assert.equal(existsSync(reportFile), false)
-
-    // 压缩时点仍自动自检并注入提醒
-    emit('compaction/summary', { summary: [{ type: 'text', text: '摘要' }] })
     const first = await waitFor(() => injected.find((item) => String(item?.content?.[0]?.text ?? '').includes('frobnicateWidget')))
-    assert.ok(first, '压缩时点默认仍应自动自检并注入提醒')
+    assert.ok(first, '默认每轮结束应自动自检并注入提醒')
+    assert.match(String(first.content[0].text), /本轮结束时/)
     assert.equal(existsSync(reportFile), true)
 
-    // 显式打开每轮自检：先用一条新的助手消息产生新候选，再触发 turn/end
-    const saved = await callRoute(route, { method: 'POST', body: { patch: { recallOnTurnEnd: true } } })
+    // 显式关闭每轮自检：新助手消息后的 turn/end 不再注入
+    const saved = await callRoute(route, { method: 'POST', body: { patch: { recallOnTurnEnd: false } } })
     assert.equal(saved.status, 200)
-    assert.equal(saved.body.values.recallOnTurnEnd, true)
+    assert.equal(saved.body.values.recallOnTurnEnd, false)
     emit('assistant/message', { message: { content: [{ type: 'text', text: '另一条必须走 `quuxifyGizmo(99)` 才能取到结果。' }] } })
     const before = injected.length
     emit('turn/end')
-    const second = await waitFor(() => injected.length > before && injected.find((item) => String(item?.content?.[0]?.text ?? '').includes('quuxifyGizmo')))
-    assert.ok(second, '打开 recallOnTurnEnd 后每轮结束应自动自检并提醒新候选')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(injected.length, before)
+
+    // 压缩时点仍自动自检（与每轮开关无关）：新候选 quuxifyGizmo 被提醒
+    emit('compaction/summary', { summary: [{ type: 'text', text: '摘要' }] })
+    const second = await waitFor(() => injected.find((item) => String(item?.content?.[0]?.text ?? '').includes('quuxifyGizmo')))
+    assert.ok(second, '关闭每轮自检后压缩时点仍应自动自检并提醒新候选')
 
     // v0.6.0 采纳率埋点：两次提醒各记一条 reminder；随后的 memory_write 记 write，覆盖 quuxifyGizmo
     const usageFile = join(h.dshHome, 'storages', 'dsh-recall-check', 'usage.jsonl')
@@ -583,7 +583,7 @@ test('v0.4.7：auto-memory config.set 经共享句柄校验——非法值整体
   }
 })
 
-test('v2.0.1：自动交接阈值触发前先跑一次记忆自检并注入提醒，再发交接提醒（recallOnTurnEnd 默认关也能触发）', async () => {
+test('v2.0.1：自动交接阈值触发前先跑一次记忆自检并注入提醒，再发交接提醒（显式关闭 recallOnTurnEnd 时仍能触发）', async () => {
   const injected = []
   const prompts = []
   const order = []
@@ -613,7 +613,9 @@ test('v2.0.1：自动交接阈值触发前先跑一次记忆自检并注入提�
     const reportFile = join(h.dshHome, 'storages', 'dsh-recall-check', 'reports', 'session-rt03.md')
     const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
     const g = await callRoute(route)
-    assert.equal(g.body.values.recallOnTurnEnd, false, '每轮结束自检默认仍应为关')
+    assert.equal(g.body.values.recallOnTurnEnd, true, 'v2.6.1 起每轮结束自检默认应为开')
+    const off = await callRoute(route, { method: 'POST', body: { patch: { recallOnTurnEnd: false } } })
+    assert.equal(off.body.values.recallOnTurnEnd, false, '本测试显式关掉每轮自检，验证 before-handoff 自检仍触发')
 
     // 压力未到交接阈值：不触发交接提醒，也不触发自检
     emitTurnEnd()

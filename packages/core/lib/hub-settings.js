@@ -42,9 +42,9 @@ export const HUB_SETTING_FIELDS = {
   memoryKeywordChars: { kind: 'integer', default: 24, min: 4, max: 64, step: 1, label: '单个关键词最长（字符）' },
   snapshotLimit: { kind: 'integer', default: 10, min: 0, max: 50, step: 1, label: '单条记忆被改写前的旧版本保留份数（0 = 不保留）' },
   // --- 记忆自检（recall-check） ---
-  // v0.5.0: 自动检查默认只在上下文压缩时触发（低频、原文刚移出窗口）；每轮结束自检默认关，手动 recall_check 始终可用。
-  recallEnabled: { kind: 'boolean', default: true, label: '自动检查记忆遗漏的总开关（上下文压缩或自动交接前自动检查；关闭后只剩手动 recall_check）' },
-  recallOnTurnEnd: { kind: 'boolean', default: false, label: '每轮回答结束后也自动检查记忆遗漏（默认关；开启后每轮都跑）' },
+  // v2.6.1: 准确性优先——每轮回答结束即自动检查（原文还在上下文里），默认开；上下文压缩后与自动交接前自检仍保留作兜底/补充。
+  recallEnabled: { kind: 'boolean', default: true, label: '自动检查记忆遗漏的总开关（每轮回答结束后、上下文压缩或自动交接前自动检查；关闭后只剩手动 recall_check）' },
+  recallOnTurnEnd: { kind: 'boolean', default: true, label: '每轮回答结束后也自动检查记忆遗漏（默认开；每轮都跑，可显式关闭）' },
   recallInjectReminder: { kind: 'boolean', default: true, label: '检查发现遗漏时在下一轮提醒我' },
   recallDedupe: { kind: 'boolean', default: true, label: '同一会话内已提醒过的内容不重复提醒' },
   // --- 自动交接（v2.1.0 起从 profile Config / handoff.json 收进统一设置） ---

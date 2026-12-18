@@ -79,7 +79,7 @@
 - `packages/auto-handoff`：整包挂载收 `hubRuntime`（整包 index 传入），独立安装时自取共享运行时；`turn/end` 达到阈值后、`nudge()` 发交接提醒之前 `emitHubRuntimeEvent(cfg.runtime, 'before-handoff', session)`。`[自动交接]` 文案增加：若本轮同时收到 `[记忆自检]` 提醒，先用 `memory_write`/`note_write` 补记真正值得保留的结论（不确定的跳过），再写交接单并调用 `handoff_now`。
 - `packages/recall-check`：整包挂载由 `hubSettings` 反查运行时（`hubRuntimeOfSettings`），独立安装用 `acquireHubRuntime`；用 `ctx.effect(() => onHubRuntimeEvent(runtime, 'before-handoff', ...))` 注册自检钩子。到点时以 `reason: 'handoff'` 调用同一 `selfCheck`（同一 `checkSession`/去重/报告/埋点），提醒文案为「上下文即将自动交接（旧会话将归档、新会话只带交接单）……旧会话归档后这些原文不会再回到新会话的上下文，请先用 memory_write 或 note_write 把其中确实值得长期保留的结论写下来，再完成交接」；仍受 `recallEnabled`、记忆模式 `off`、`recallInjectReminder`、`recallDedupe` 约束。
 - 顺序：`emitHubRuntimeEvent` 同步触发 `selfCheck`，其 `agent.inject` 走 `queueMicrotask` 先入队；随后 `nudge()` 的 `svc.prompt` 也走微任务后入队。测试断言回调顺序为 `['inject', 'prompt']`。
-- `recallOnTurnEnd` 默认仍为 `false`；关闭 auto-handoff 时 `before-handoff` 不触发（压缩时点自检照旧）；手动 `handoff_now` 不触发该钩子（只在自动交接阈值路径上）。
+- `recallOnTurnEnd` 自 v2.6.1 起默认 `true`（每轮回答结束后自动自检；可在设置里显式关闭）；关闭 auto-handoff 时 `before-handoff` 不触发（压缩时点自检照旧）；手动 `handoff_now` 不触发该钩子（只在自动交接阈值路径上）。
 - 版本：root、core、8 子包与 tgz 全部升到 2.0.1；新增 `test/runtime-settings.test.js` 最后一条 v2.0.1 用例；设置页 `recallEnabled` 文案改为「上下文压缩或自动交接前自动检查」。
 
 ## v2.0.2 补丁：autoSummarize 接到 before-handoff + 英文文案补齐
