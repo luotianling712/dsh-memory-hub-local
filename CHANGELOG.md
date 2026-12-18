@@ -3,6 +3,16 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.2.1 — 2026-12-18
+
+**极小更新（默认值调整）**：把此前实际在用的备份保留窗口定为内置默认——`backupHourlyHours` 24 → 6、`backupDailyDays` 7 → 3（`backupIntervalMinutes` 仍为 30；其余 28 个字段默认值不变）。已有的显式覆盖值继续优先，无需迁移。
+
+- **内置默认**：`packages/core/lib/hub-settings.js` 的 `HUB_SETTING_FIELDS.backupHourlyHours.default = 6`、`backupDailyDays.default = 3`；`HUB_SETTING_DEFAULTS_V202`（v2.1.0 迁移用的 v2.0.2 旧基线快照）保持 24/7 不变。`packages/vault/lib/vault-host.js` 的 `snapshotsToPrune` 缺省时间窗同步为 6h/3d。
+- **热升级默认值刷新**：`packages/core/lib/runtime.js` 在运行时条目上记录创建时的 `staticDefaultsFingerprint`；`acquireHubRuntime` 发现旧条目没有指纹或指纹与当前 `hubSettingsDefaults()` 不一致时，用当前模块的 `createHubSettings` 重建句柄（磁盘覆盖值保留、contributor 默认值重配），标记 `rebuiltForDefaults = true`。否则同一进程从 2.2.0 热升级到 2.2.1 时，旧句柄闭包里的 `staticDefaults` 仍是 24/7，GET/UI 的 defaults 不会变。指纹一致时仍复用同一句柄。
+- **本机状态**：升级后清空了之前的 3 个覆盖（`backupIntervalMinutes:30, backupHourlyHours:6, backupDailyDays:3`，现已是默认值）→ 磁盘 `hub-settings.json` 为 `{}`、30 项来源全为 `default`、生效值仍为 30/6/3。CHANGELOG 2.2.0 中「本机当前只有 1 个覆盖、backupHourlyHours 用默认 24」的当时状态已被取代。
+- **测试**：自有 `node --test "test/*.test.js"` **121/121**（runtime-settings 备份窗口断言改为 30/6/3；settings-unification 新增 v2.2.1 热升级默认基线刷新用例）；vendor `npx vitest run` **298/298**；`check-vendor-patches` 全过。
+- **发布**：`package.json` 与 9 个子包版本升到 2.2.1（子包对 core 的依赖同步 2.2.1）；git tag `v2.2.1`；发布物为 `projects/dsh-upgrade-0.3.0/packages/dsh-memory-hub-*-2.2.1.tgz`。
+
 ## 2.2.0 — 2026-12-18
 
 **一般版本更新（收尾优化）**：把 v2.1.0 遗留的测试、加载开销与旧 profile 残留收干净；不改运行时设置语义，已有数据无需二次迁移。

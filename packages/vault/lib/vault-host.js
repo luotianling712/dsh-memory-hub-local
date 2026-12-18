@@ -275,13 +275,13 @@ function brief(manifest) {
  * 创建保险库句柄（不注册路由/定时器，便于单测）。
  * @param {{memoryDir:string, notesDir?:string, dshHome?:string, vaultDir:string, pluginVersion?:string, hubSettings?:object, logger?:object}} options
  */
-/** v0.4.0 时间分档保留：最近 keep 份 + 24h 内每小时最新一份 + 7d 内每天最新一份 + 最近一份 pre-restore。 */
+/** v0.4.0 时间分档保留：最近 keep 份 + hourlyHours 内每小时最新一份 + dailyDays 内每天最新一份 + 最近一份 pre-restore；缺省时间窗 6h/3d 与 hub-settings 内置默认一致。 */
 export function snapshotsToPrune(list, keep, nowMs, options = {}) {
   if (list.length <= keep) return []
   const HOUR = 3600000
   const DAY = 86400000
-  const hourlyHours = Number.isFinite(Number(options.hourlyHours)) && Number(options.hourlyHours) >= 0 ? Math.floor(Number(options.hourlyHours)) : 24
-  const dailyDays = Number.isFinite(Number(options.dailyDays)) && Number(options.dailyDays) >= 0 ? Math.floor(Number(options.dailyDays)) : 7
+  const hourlyHours = Number.isFinite(Number(options.hourlyHours)) && Number(options.hourlyHours) >= 0 ? Math.floor(Number(options.hourlyHours)) : 6
+  const dailyDays = Number.isFinite(Number(options.dailyDays)) && Number(options.dailyDays) >= 0 ? Math.floor(Number(options.dailyDays)) : 3
   const protectedIds = new Set([list[list.length - 1].id])
   const hourSeen = new Set()
   const daySeen = new Set()

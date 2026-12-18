@@ -8,7 +8,7 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import { createHubSettings, HUB_SETTINGS_FILENAME, migrateHubSettings } from './hub-settings.js'
+import { createHubSettings, hubSettingsDefaults, HUB_SETTINGS_FILENAME, migrateHubSettings } from './hub-settings.js'
 
 /** 进程级注册表的 Symbol（跨多份 core 副本也指向同一个 Map）。 */
 export const RUNTIME_REGISTRY_KEY = Symbol.for('dsh-memory-hub.runtime.v2')
@@ -116,24 +116,30 @@ export function acquireHubRuntime(options = {}) {
   const incoming = options.defaults !== undefined && options.defaults !== null && typeof options.defaults === 'object'
     ? { ...options.defaults }
     : undefined
-  // v2.1.0 热升级保护：旧版插件实例可能把 v2.0.2 的 hub-settings 句柄留在进程级注册表里
-  // （只具备 values/overrides/update/configure，没有 snapshot/sources/reload）。
-  // 若继续复用这个旧句柄，新路由会 500、新交接字段读不到。发现旧句柄时用新模块重建句柄（磁盘覆盖值保留），
-  // 并清掉旧版按 contributor 注入的 profile 默认值（v2.1.0 起整包默认只来自内置 schema，旧 profile 已迁移）。
+  // 热升级保护：旧版插件实例可能把旧 hub-settings 句柄留在进程级注册表里。
+  // v2.1.0：v2.0.2 的句柄只具备 values/overrides/update/configure，没有 snapshot/sources/reload；
+  //         继续复用会 500、新交接字段读不到 → 重建句柄（磁盘覆盖值保留），清掉旧 contributor 默认值。
+  // v2.2.1：内置默认值本身变化（backupHourlyHours 24→6、backupDailyDays 7→3）时，旧句柄闭包里的
+  //         staticDefaults 仍是旧值；只按「缺方法」判断不够。条目记录创建时的内置默认指纹，
+  //         指纹不一致（含 2.2.0 创建、没有该字段的条目）或句柄形状过旧时，用当前模块的 schema 重建句柄。
+  const defaultsFingerprint = JSON.stringify(hubSettingsDefaults())
   if (entry !== undefined) {
     const handle = entry.settings
     const outdated = handle === null || typeof handle !== 'object'
       || typeof handle.values !== 'function' || typeof handle.snapshot !== 'function'
       || typeof handle.sources !== 'function' || typeof handle.reload !== 'function'
-    if (outdated) {
+    const defaultsChanged = entry.staticDefaultsFingerprint !== defaultsFingerprint
+    if (outdated || defaultsChanged) {
       entry.settings = createHubSettings(hubFile, {
         legacyFile: join(memoryRootDir, 'settings.json'),
         defaults: incoming,
       })
       entry.contributors = new Map()
       if (incoming !== undefined) entry.contributors.set(String(options.owner ?? '_default'), incoming)
-      entry.upgradedLegacyHandle = true
+      if (outdated) entry.upgradedLegacyHandle = true
+      else entry.rebuiltForDefaults = true
     }
+    entry.staticDefaultsFingerprint = defaultsFingerprint
     if (!(entry.contributors instanceof Map)) entry.contributors = new Map()
     if (!(entry.hooks instanceof Map)) entry.hooks = new Map()
     if (entry.activity === null || typeof entry.activity !== 'object') entry.activity = {}
@@ -148,6 +154,7 @@ export function acquireHubRuntime(options = {}) {
       notesRootDir: '',
       pluginVersion: '',
       activity: {},
+      staticDefaultsFingerprint: defaultsFingerprint,
     }
     entry.settings = createHubSettings(hubFile, {
       legacyFile: join(memoryRootDir, 'settings.json'),

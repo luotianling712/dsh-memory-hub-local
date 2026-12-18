@@ -909,7 +909,7 @@ test('v0.4.0：index 默认 backup.full=false 只备份 core（memory/notes/inst
   } finally { restoreEnv(world); rmSync(world.root, { recursive: true, force: true }) }
 })
 
-test('v0.4.0：时间分档保留——keep 份之外保留 24h 每小时代表 + 7d 每天代表', async () => {
+test('v0.4.0：时间分档保留——keep 份之外保留每小时代表 + 每天代表（v2.2.1 起缺省 6h/3d）', async () => {
   const now = Date.UTC(2026, 11, 18, 12, 0, 0)
   const H = 3600000
   const mk = (id, ago, reason = 'change') => ({ id, createdAtMs: now - ago, createdAt: new Date(now - ago).toISOString(), reason })

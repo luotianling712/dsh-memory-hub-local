@@ -291,6 +291,41 @@ test('v2.1.0 热升级：注册表遗留旧版 hub-settings 句柄时重建新�
   }
 })
 
+test('v2.2.1 热升级：注册表里旧默认基线的句柄在默认值变化后重建；磁盘覆盖保留，新默认生效', () => {
+  const dirs = tempRoots('dsh-memory-hub-defaults-hot-')
+  clearHubRuntimes()
+  try {
+    const first = acquireHubRuntime({ memoryDir: dirs.memory, owner: 'dsh-memory-hub-local', defaults: {}, authoritativeDefaults: true, pluginVersion: '2.2.0' })
+    // 模拟 2.2.0 进程里遗留的条目：没有记录内置默认指纹，句柄闭包里的 staticDefaults 仍是旧默认（24/7）。
+    delete first.staticDefaultsFingerprint
+    const oldHandle = createHubSettings(join(dirs.memory, 'hub-settings.json'), { defaults: { backupHourlyHours: 24, backupDailyDays: 7 } })
+    first.settings = oldHandle
+    assert.equal(oldHandle.values().backupHourlyHours, 24)
+    assert.equal(oldHandle.values().backupDailyDays, 7)
+    writeFileSync(join(dirs.memory, 'hub-settings.json'), JSON.stringify({ backupHourlyHours: 6, backupDailyDays: 3 }))
+    const second = acquireHubRuntime({ memoryDir: dirs.memory, owner: 'dsh-memory-hub-local', defaults: {}, authoritativeDefaults: true, pluginVersion: '2.2.1' })
+    assert.equal(second, first, '运行时条目对象保持同一引用')
+    assert.notEqual(second.settings, oldHandle, '旧默认基线的句柄应被重建')
+    assert.equal(second.rebuiltForDefaults, true)
+    assert.equal(second.settings.values().backupHourlyHours, 6, '磁盘覆盖值 6 保留')
+    assert.equal(second.settings.values().backupDailyDays, 3, '磁盘覆盖值 3 保留')
+    assert.equal(second.settings.sources().backupHourlyHours, 'override')
+    assert.equal(second.settings.snapshot().fields, undefined, 'snapshot 仍只含四组')
+    // 再取一次（指纹一致）不应再重建
+    const third = acquireHubRuntime({ memoryDir: dirs.memory, owner: 'dsh-memory-hub-local', defaults: {}, authoritativeDefaults: true, pluginVersion: '2.2.1' })
+    assert.equal(third.settings, second.settings)
+    // 新内置默认基线生效：清掉覆盖后仍为 6/3，来源为 default。
+    writeFileSync(join(dirs.memory, 'hub-settings.json'), '{}')
+    second.settings.reload()
+    assert.equal(second.settings.values().backupHourlyHours, 6)
+    assert.equal(second.settings.values().backupDailyDays, 3)
+    assert.equal(second.settings.sources().backupHourlyHours, 'default')
+    assert.equal(second.settings.sources().backupDailyDays, 'default')
+  } finally {
+    clearHubRuntimes()
+  }
+})
+
 test('v2.2.0 按需加载：根入口无静态子包导入；关闭的模块不加载，status 给出 loaded/loadMs', async () => {
   const dirs = tempRoots('dsh-memory-hub-lazy-')
   const rootSource = readFileSync(new URL('../index.js', import.meta.url), 'utf8')

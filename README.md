@@ -10,6 +10,7 @@
 **v2.2.0（收尾优化）**：根入口改为按 `modules.*` 动态 `import()` 启用模块（关闭的模块完全不加载，启用模块并行加载）；
 `client.js` 用 rolldown 生产压缩（529,793 → 346,687 B，−34.6%）；vendor 上游 vitest 测试桩/契约适配至全部 298 条通过；
 清理本机 profile 中已迁移的旧运行时可调项（只留路径锚点）。详细见 `CHANGELOG.md`。
+**v2.2.1（默认值调整）**：把此前实际在用的备份保留窗口定为内置默认——`backupHourlyHours` 24 → 6、`backupDailyDays` 7 → 3（`backupIntervalMinutes` 仍为 30；其余 28 个字段默认值不变）；热升级时按内置默认指纹重建共享设置句柄，新默认立即生效。详细见 `CHANGELOG.md`。
 
 ## 统一界面
 
@@ -147,7 +148,7 @@ v2.1.0 起交接设置并入统一运行时设置：在记忆中枢「交接」�
 - **体验设置**：`backupEnabled`、`backupKeep`、`backupIntervalMinutes` 在数据保险库卡片的「备份设置」里调整。
 
 - **v0.4.0 默认备份范围与排除**：默认（`backup.full=false`）只保 core：记忆根目录（含 `.history`、`hub-settings.json` 及其迁移备份/记录）、笔记库、`$DSH_HOME/AGENTS.md` 与 `~/.agents/AGENTS.md`。系统态数据集（sessions、storages、attachments、profiles、home-extra、desktop-userdata）要显式 `backup.full: true`；full 模式也排除可重建缓存（`session-search.db*`、`dsh-market/catalog-served`）与明文凭据（`.credentials.yaml`、`openai-gateway/api-key`、`video-settings-token`、`cordis.patch.yml`、`Network/Cookies`、`Local State`）。
-- **保留策略（v0.4.1 可调）**：`backupKeep` 是**最近快照的保底份数，不是总数上限**；`backupHourlyHours`（默认 24，0–168，0=关闭）是回看范围：最近多少小时内每小时从已有快照里留最新一份（不是备份间隔，不额外产生快照）；`backupDailyDays`（默认 7，0–90，0=关闭）是每天留最新一份的回看天数；快照产生频率由自动触发与 `backupIntervalMinutes` 定时备份检查间隔决定；最近一份 `pre-restore` 始终受保护。三档叠加后的总份数可能高于 `backupKeep`（默认大约 30 份，实际取决于变化频率）。这三项（后两项在 0.4.1 新增）都在「数据保险库 → 备份设置」里可调。
+- **保留策略（v0.4.1 可调；v2.2.1 起默认 6h/3d）**：`backupKeep` 是**最近快照的保底份数，不是总数上限**；`backupHourlyHours`（默认 6，0–168，0=关闭）是回看范围：最近多少小时内每小时从已有快照里留最新一份（不是备份间隔，不额外产生快照）；`backupDailyDays`（默认 3，0–90，0=关闭）是每天留最新一份的回看天数；快照产生频率由自动触发与 `backupIntervalMinutes` 定时备份检查间隔决定；最近一份 `pre-restore` 始终受保护。三档叠加后的总份数可能高于 `backupKeep`（默认大约 19 份，实际取决于变化频率）。这三项（后两项在 0.4.1 新增）都在「数据保险库 → 备份设置」里可调。
 
 ## 配置
 
@@ -207,7 +208,7 @@ npm install                              # 根目录安装工作区链接（9 �
 cd vendor/dsh-auto-memory && npm ci      # 仅首次/升级上游后；node_modules 与 lib 不入库
 cd ../.. && node tools/build-client.mjs  # tsdown 构建 host+client → 组装 client.js → rolldown 生产压缩 → 同步 packages/auto-memory/lib/auto-memory-host.js（SKIP_CLIENT_MINIFY=1 可跳过压缩调试）
 node tools/check-vendor-patches.mjs     # 校验 vendor 源与构建产物的补丁锚点
-node --test "test/*.test.js"            # 本包自有回归测试（v2.2.0 为 120 条，含拆包契约、设置单源/迁移/手动整理/热升级/按需加载用例）
+node --test "test/*.test.js"            # 本包自有回归测试（v2.2.1 为 121 条，含拆包契约、设置单源/迁移/手动整理/热升级/按需加载/默认值用例）
 cd vendor/dsh-auto-memory && npm test   # vendor 上游 vitest（v2.2.0 起 298/298 全绿：测试 setup 挂真实 hub-settings 句柄，旧 settings.spec 改为当前契约）
 node tools/pack-packages.mjs --out <目录>  # 产出 core + 8 子包 + 整包共 10 个 tgz（另有 --skip-build）
 ```
@@ -218,7 +219,7 @@ node tools/pack-packages.mjs --out <目录>  # 产出 core + 8 子包 + 整包�
 
 ## 版本号规则
 
-版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是上游源码树 + tsdown 真构建，**v2.0.0** 是把 8 个宿主模块拆成独立 npm 包并抽出共享 core，**v2.1.0** 是设置单源 / 配置源统一 / 交接时点撤掉自动整理 LLM 的架构级修复（有自动备份迁移），**v2.2.0** 是收尾优化（按需动态加载、client 压缩、vendor 测试全绿与旧 profile 清理）。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
+版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是上游源码树 + tsdown 真构建，**v2.0.0** 是把 8 个宿主模块拆成独立 npm 包并抽出共享 core，**v2.1.0** 是设置单源 / 配置源统一 / 交接时点撤掉自动整理 LLM 的架构级修复（有自动备份迁移），**v2.2.0** 是收尾优化（按需动态加载、client 压缩、vendor 测试全绿与旧 profile 清理），**v2.2.1** 是把备份保留窗口默认值定为 6h/3d 的极小更新（并修复热升级后默认基线不刷新）。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
 
 ## 授权
 
