@@ -22,6 +22,8 @@ const checks = [
     '正文超过 ${limits.bodyChars} 字符',
     '写入或更新一条持久记忆',
     'snapshots: {',
+    'before-handoff consolidation',
+    'consolidateNow',
   ]],
   ['packages/notes/lib/note-host.js', [
     "import { withFileLock } from '@deepseek-ai/dsh-atomic-write'",
@@ -75,6 +77,8 @@ const sourceChecks = [
   ['vendor/dsh-auto-memory/src/tools.ts', ['recordRecallWrite', '正文超过 ${limits.bodyChars} 字符', 'snapshots']],
   ['vendor/dsh-auto-memory/src/memory-api.ts', ["sources[field] = Object.prototype.hasOwnProperty.call(overrides, field) ? 'override' : 'default'"]],
   ['vendor/dsh-auto-memory/src/client/MemoryPage.tsx', ['renderHubPrefs']],
+  ['vendor/dsh-auto-memory/src/index.ts', ['onBeforeHandoff', 'before-handoff consolidation', 'consolidation.consolidateNow(agent)']],
+  ['vendor/dsh-auto-memory/src/consolidate.ts', ['consolidateNow', 'runForAgent', "ctx.on('agent/disposed', ({ agent }) => { runForAgent(agent) })"]],
   ['vendor/dsh-note/client.js', ['showSettings', "page.settings", 'SettingsPanel']],
 ]
 

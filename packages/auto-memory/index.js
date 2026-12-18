@@ -8,7 +8,7 @@
 import z from '@deepseek-ai/schemastery'
 import applyHost from './lib/auto-memory-host.js'
 import { AUTO_MEMORY_SETTING_KEYS, HUB_SETTING_FIELDS } from 'dsh-memory-hub-core/hub-settings'
-import { acquireHubRuntime } from 'dsh-memory-hub-core/runtime'
+import { acquireHubRuntime, hubRuntimeOfSettings, onHubRuntimeEvent } from 'dsh-memory-hub-core/runtime'
 
 export const name = 'dsh-memory-hub-auto-memory'
 export const inject = ['tools', 'systemPrompt', 'webServer']
@@ -28,17 +28,28 @@ function isEmbedded(config) {
   return config?.embeddedInHub === true || (config?.hubSettings !== null && typeof config?.hubSettings?.values === 'function')
 }
 
+/** v2.0.2：把 vendor 的「agent/disposed 才整理」补上「自动交接前」这个真实会话结束点。 */
+function withBeforeHandoffHooks(config, runtime) {
+  return {
+    ...config,
+    onBeforeHandoff: (handler) => onHubRuntimeEvent(runtime, 'before-handoff', handler),
+  }
+}
+
 export function apply(ctx, config = {}) {
   if (isEmbedded(config)) {
-    // 整包传入的是 1.0.0 index.js 组装好的 memoryConfig + hubSettings；原样交给 vendor 宿主。
-    return applyHost(ctx, config)
+    // 整包传入的是 1.0.0 index.js 组装好的 memoryConfig + hubSettings；交给 vendor 宿主，并挂上交接前钩子。
+    const runtime = config.hubRuntime
+      ?? hubRuntimeOfSettings(config.hubSettings)
+      ?? acquireHubRuntime({ memoryDir: typeof config.memoryDir === 'string' && config.memoryDir !== '' ? config.memoryDir : undefined, owner: name })
+    return applyHost(ctx, withBeforeHandoffHooks({ ...config, hubRuntime: runtime }, runtime))
   }
   const defaults = {}
   for (const key of AUTO_MEMORY_SETTING_KEYS) {
     if (config[key] !== undefined) defaults[key] = config[key]
   }
   const runtime = acquireHubRuntime({ memoryDir: config.memoryDir, defaults, owner: name })
-  return applyHost(ctx, {
+  return applyHost(ctx, withBeforeHandoffHooks({
     maxBytes: defaults.maxBytes ?? HUB_SETTING_FIELDS.maxBytes.default,
     memoryDir: config.memoryDir,
     enableUserScope: defaults.enableUserScope ?? HUB_SETTING_FIELDS.enableUserScope.default,
@@ -48,5 +59,5 @@ export function apply(ctx, config = {}) {
     minImportance: defaults.minImportance ?? HUB_SETTING_FIELDS.minImportance.default,
     staleAfterDays: defaults.staleAfterDays ?? HUB_SETTING_FIELDS.staleAfterDays.default,
     hubSettings: runtime.settings,
-  })
+  }, runtime))
 }

@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-hub-notes",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "private": true,
   "description": "Local Markdown notes: note_* tools, tags, todos, search, session deposit and /api/dsh-note routes. Host half of the Notes tab in the full bundle; integrates and adapts @sivancola/dsh-note (Sivan, MIT).",
   "type": "module",
@@ -27,7 +27,7 @@
     }
   },
   "dependencies": {
-    "dsh-memory-hub-core": "2.0.1"
+    "dsh-memory-hub-core": "2.0.2"
   },
   "bundleDependencies": [
     "dsh-memory-hub-core"

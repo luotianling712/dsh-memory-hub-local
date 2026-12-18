@@ -3,6 +3,15 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.0.2 — 2026-12-18
+
+**极小更新**：继续排查「看起来有、实际触发不了 / 说明不一致」的问题，修复两处。
+
+- **自动整理 `autoSummarize` 的触发盲区**：上游实现只在宿主销毁 agent 时（`agent/disposed`）才调用 LLM 整理。长驻桌面进程里 agent 几乎不会被销毁——本机 `memory/audit.jsonl`（2026-12-17→12-18，10 个会话）69 条全是记忆注入审计、**0 条 consolidation**，而 `autoSummarize` 当时为 true；历次只在退出时触发又全部 aborted，这个设置长期实际上不会正常产出。**修法**：`before-handoff` 运行时事件（v2.0.1 已用于 recall-check）现在也通知 auto-memory——自动交接到阈值时，在旧会话归档前、agent 仍存活且 provider/model 可用时主动调一次上游固化（`runForAgent`，`consolidateNow`）；写入仍走上游原有 `store.write` 与 `autoSummarize` / 记忆模式 `off` / subagent 过滤 / `autoSummarizeMaxMemories` 约束；`agent/disposed` 原挂点保留兜底，capture 取出后不会重复固化；手动 `handoff_now` 不经过阈值路径，未接该钩子（仍保留原兜底）。独立安装 `dsh-memory-hub-auto-memory` 与 `dsh-memory-hub-auto-handoff` 时需配置相同记忆根（都留空则同默认根）才能联动。
+- **英文界面遗漏（2.0.1 引入）**：2.0.1 只改了中文 `prefsRecallEnabled` / `aboutLocalBody`，英文仍写「runs on context compaction」。已同步为 `context compaction or before automatic handoff`，重建 `client.js` 519,121 B（旧 519,077 B）；`packages/auto-memory/lib/auto-memory-host.js` 253,349 B（新增 before-handoff 固化钩子，旧 252,899 B）。
+- **本轮审计的其他项（均正常，无改动）**：26 个 hub-settings 字段逐一核对均有实际消费方；会话全文检索 `GET /api/memory-hub/sessions?q=…` 返回 200 并按词过滤（无意义词只命中写出该词的本次会话）；`GET /api/memory-hub/sessions/cleanup?days=7` 200 ok；`vault` 200 ok、10 份快照；`settings` / `handoff` / `auto-memory config.get` 200 且 8 个共享字段一致；`recallEnabled`/`recallOnTurnEnd`/`autoSummarize` 等触发点除下列两处外未发现新的确定性盲区。
+- **测试**：`test/runtime-settings.test.js` 新增 1 条 v2.0.2 用例——fake LLM 下只靠 `before-handoff`（不发 `agent/disposed`）即可完成一次 `autoSummarize` 调用（provider/model/sessionId 正确）、审计 `outcome=completed` 且 `written>=1`，同一次交接只跑一次；`test/stubs/dsh-llm` 的 `BlockAssembler` 补齐 `blocks()` 与 `finish` 以支持该测试。自有 `test/*.test.js` **114/114**；含 vendor 全量 `node --test` **160/160**；`check-vendor-patches` 全过（新增 vendor consolidate/index 与 host 锚点）；重建幂等。
+
 ## 2.0.1 — 2026-12-18
 
 **极小更新**：修复「自动交接在压缩之前就切走旧会话，导致 recall-check 的压缩时点自检没有触发机会」的问题。

@@ -188,7 +188,7 @@ export function apply(ctx, config = {}) {
       console.warn(`[dsh-memory-hub-local] ${label} 挂载失败，其余模块继续：`, error)
     }
   }
-  mountModule('auto-memory', () => autoMemory.apply(ctx, { ...memoryConfig, hubSettings, embeddedInHub: true }), moduleEnabled('autoMemory'))
+  mountModule('auto-memory', () => autoMemory.apply(ctx, { ...memoryConfig, hubSettings, hubRuntime: runtime, embeddedInHub: true }), moduleEnabled('autoMemory'))
   mountModule('notes', () => notes.apply(ctx, { ...notesConfig, embeddedInHub: true }), moduleEnabled('notes'))
   mountModule('recall-check', () => recallCheck.apply(ctx, { ...recallConfig, hubSettings, hubRuntime: runtime, embeddedInHub: true }), moduleEnabled('recallCheck'))
   mountModule('auto-handoff', () => autoHandoff.apply(ctx, { ...handoffConfig, hubRuntime: runtime, embeddedInHub: true }), moduleEnabled('autoHandoff'))

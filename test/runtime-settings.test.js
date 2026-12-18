@@ -638,3 +638,75 @@ test('v2.0.1：自动交接阈值触发前先跑一次记忆自检并注入提�
     h.restore()
   }
 })
+
+test('v2.0.2：autoSummarize 在自动交接前真正执行一次并落盘（不再等长驻会话里几乎不发生的 agent/disposed）', async () => {
+  let sessionRef
+  let agentRef
+  const prompts = []
+  const llmRequests = []
+  const candidate = [{
+    name: 'pre-handoff-auto-memory',
+    title: '交接前自动整理',
+    description: '自动整理在自动交接前成功写入了这条项目记忆。',
+    type: 'project',
+    scope: 'project',
+    importance: 8,
+    body: '自动整理在自动交接前真正运行了一次。',
+  }]
+  const h = mount(
+    { handoff: { enabled: true, thresholdRatio: 0.3, thresholdTokens: 0, cooldownMs: 600000 } },
+    {
+      agents: { get: (id) => (id === 'session-rt04' && agentRef !== undefined ? agentRef : undefined) },
+      llm: { stream: async function* (request) { llmRequests.push(request); yield { type: 'text', text: JSON.stringify(candidate) } } },
+      tokenMeter: { contextPressure: () => ({ pressureTokens: 900, contextWindow: 1000 }) },
+      sessionController: { prompt: async (req) => { prompts.push(req) } },
+    },
+  )
+  try {
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = []
+    sessionRef = {
+      id: 'session-rt04',
+      header: { cwd },
+      snapshotEvents: () => events,
+      inject: () => {},
+    }
+    agentRef = { session: sessionRef, options: { provider: 'test-provider', model: 'test-model' }, inject: () => {} }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(sessionRef, { type, seq: events.length + 1, time: Date.now(), data })
+    }
+    // 供 auto-memory 的会话缓冲：真实用户消息 + 助手回复
+    const userEvent = { type: 'user/message', seq: 1, time: Date.now(), data: { source: { kind: 'user' }, content: [{ type: 'text', text: '请记住：这个项目的交付包统一放在 projects/releases 目录。' }] } }
+    const assistantEvent = { type: 'assistant/message', seq: 2, time: Date.now(), data: { message: { content: [{ type: 'text', text: '明白，交付包统一放在 projects/releases 目录。' }] } } }
+    events.push(userEvent, assistantEvent)
+    emit('user/message', userEvent.data)
+    emit('assistant/message', assistantEvent.data)
+
+    // 没有 agent/disposed：仅靠自动交接阈值（before-handoff）触发
+    emit('turn/end', { turn: 1 })
+    const auditFile = join(h.memory, 'audit.jsonl')
+    const completed = await waitFor(() => {
+      if (!existsSync(auditFile)) return undefined
+      const runs = readFileSync(auditFile, 'utf8').split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line))
+        .filter((entry) => entry.kind === 'consolidation')
+      return runs.find((entry) => entry.outcome === 'completed') ? runs : undefined
+    })
+    assert.ok(completed, 'autoSummarize 应在 before-handoff 时完成一次 LLM 整理并记入审计')
+    assert.equal(completed.length, 1, '同一次交接只整理一次（不由 agent/disposed 重跑）')
+    assert.equal(completed[0].outcome, 'completed')
+    assert.ok(completed[0].written >= 1, '整理结果应真正写入记忆库')
+    assert.equal(llmRequests.length, 1)
+    assert.equal(llmRequests[0].provider, 'test-provider')
+    assert.equal(llmRequests[0].model, 'test-model')
+    assert.equal(llmRequests[0].sessionId, 'session-rt04')
+    assert.equal(prompts.length, 1, '交接提醒仍应发出')
+    // 记忆库确有新写入
+    const { listFilesRecursive } = await import('../packages/vault/lib/vault-host.js')
+    const memoryFiles = listFilesRecursive(h.memory).filter((file) => file.includes('pre-handoff-auto-memory') || file.endsWith('.md'))
+    assert.ok(memoryFiles.length > 0)
+  } finally {
+    h.restore()
+  }
+})

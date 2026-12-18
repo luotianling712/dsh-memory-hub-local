@@ -402,6 +402,8 @@ export interface ConsolidationHandle {
   flush: () => Promise<void>
   /** 会话清理钩子(注入侧同会话清冻结词集时一并调)。 */
   cleanup: (sessionId: string) => void
+  /** v2.0.2：在宿主即将归档当前会话（自动交接前）主动固化一次；仍受 autoSummarize 开关约束。 */
+  consolidateNow: (agent: any) => void
 }
 
 export function registerConsolidation(ctx: Context, store: MemoryStore, options: ConsolidationOptions,
@@ -444,7 +446,7 @@ export function registerConsolidation(ctx: Context, store: MemoryStore, options:
     }
   })
 
-  ctx.on('agent/disposed', ({ agent }) => {
+  const runForAgent = (agent: any): void => {
     const cap = captures.get(agent.session.id)
     if (cap === undefined) return
     const mode = sessionMode?.(agent.session) ?? 'default'
@@ -456,7 +458,7 @@ export function registerConsolidation(ctx: Context, store: MemoryStore, options:
     // 的 captures Map 随子代理会话无界增长(审查 major 修复)
     captures.delete(agent.session.id)
     // 过滤 subagent:固化只针对根会话(child 的内容会在父会话流中体现)
-    const depth = Math.max(agent.session.header.delegationDepth ?? 0, agent.options.subagentDepth ?? 0)
+    const depth = Math.max(agent.session.header.delegationDepth ?? 0, agent.options?.subagentDepth ?? 0)
     if (depth > 0) {
       // 污染传播(1.8.0 审查 minor 修复):subagent/agent-team 委派的外部检索
       // 落在子会话(tool/call 事件不镜像父),不传播则父会话固化其转述的
@@ -483,7 +485,7 @@ export function registerConsolidation(ctx: Context, store: MemoryStore, options:
         // 调用、零用户/助手转写的会话创建捕获——空 transcript 喂给 LLM 是
         // 纯浪费且产物必为 []
         if (cap.lines.length === 0) { outcome = 'no-transcript'; return }
-        const { provider, model } = agent.options
+        const { provider, model } = agent.options ?? {}
         if (provider === undefined || model === undefined) { outcome = 'no-route'; return }
         const llm = ctx.get('llm')
         if (llm === undefined) { outcome = 'unavailable'; return }
@@ -690,7 +692,9 @@ export function registerConsolidation(ctx: Context, store: MemoryStore, options:
     })()
     active.add(task)
     void task.finally(() => { active.delete(task) })
-  })
+  }
+  // 原挂点：宿主销毁 agent 时兜底（桌面长驻会话里通常不会发生，v2.0.2 起由 before-handoff 主动触发）。
+  ctx.on('agent/disposed', ({ agent }) => { runForAgent(agent) })
 
   // 会话离开 live store 时兜底清理缓冲(agent/disposed 未覆盖的关闭路径)
   ctx.on('session/disposed', session => {
@@ -719,6 +723,7 @@ export function registerConsolidation(ctx: Context, store: MemoryStore, options:
     },
     flush: () => Promise.allSettled([...active]).then(() => undefined),
     cleanup: sessionId => { captures.delete(sessionId) },
+    consolidateNow: (agent: any) => { runForAgent(agent) },
   }
 }
 

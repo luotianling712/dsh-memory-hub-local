@@ -4,8 +4,12 @@ export function createUserMessage(input) {
 }
 
 export class BlockAssembler {
-  constructor() { this.blocks = [] }
-  push(block) { this.blocks.push(block) }
-  text() { return this.blocks.map((b) => b.text ?? '').join('') }
+  constructor() { this._blocks = []; this.finish = { kind: 'stop' } }
+  push(block) {
+    if (block && typeof block === 'object' && 'finish' in block) { this.finish = block.finish; return }
+    if (block && block.type === 'text') this._blocks.push(block)
+  }
+  blocks() { return this._blocks }
+  text() { return this._blocks.map((b) => b.text ?? '').join('') }
   messages() { return [] }
 }

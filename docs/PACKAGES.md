@@ -81,3 +81,10 @@
 - 顺序：`emitHubRuntimeEvent` 同步触发 `selfCheck`，其 `agent.inject` 走 `queueMicrotask` 先入队；随后 `nudge()` 的 `svc.prompt` 也走微任务后入队。测试断言回调顺序为 `['inject', 'prompt']`。
 - `recallOnTurnEnd` 默认仍为 `false`；关闭 auto-handoff 时 `before-handoff` 不触发（压缩时点自检照旧）；手动 `handoff_now` 不触发该钩子（只在自动交接阈值路径上）。
 - 版本：root、core、8 子包与 tgz 全部升到 2.0.1；新增 `test/runtime-settings.test.js` 最后一条 v2.0.1 用例；设置页 `recallEnabled` 文案改为「上下文压缩或自动交接前自动检查」。
+
+## v2.0.2 补丁：autoSummarize 接到 before-handoff + 英文文案补齐
+
+- 审计发现上游 `autoSummarize` 只在 `agent/disposed` 触发；长驻桌面会话几乎不发生（本机 audit.jsonl 69 条注入、0 条 consolidation），历史只在退出时尝试且 aborted。v2.0.2 让 auto-memory 也监听 `before-handoff`：vendor `index.ts` 收 `config.onBeforeHandoff` 回调（包装层在整包/独立安装都传入基于共享运行时的 `onHubRuntimeEvent` 注册器）；`consolidate.ts` 把原 `agent/disposed` 体抽为 `runForAgent(agent)`，handle 暴露 `consolidateNow`，原挂点改为 `ctx.on('agent/disposed', ({ agent }) => { runForAgent(agent) })` 保留兜底。触发时 `consolidateNow` 用 `ctx.get('agents')?.get(session.id)` 取仍存活的 agent（要求 `agent.options !== undefined`），capture 取出后不从 agent/disposed 重跑。`autoSummarize=false` 时 `runForAgent` 直接返回（不取 capture）。
+- 整包 `index.js` 给 auto-memory 也传 `hubRuntime`；auto-memory 包装层嵌/独立两种路径都附加 `onBeforeHandoff`。独立安装时 auto-memory 与 auto-handoff 的 runtime 以记忆根为键，需配同一 `memoryDir`（都空即同默认根）。
+- 英文 UI 同步 2.0.1：`tools/client-hub-tail.js` 的 `prefsRecallEnabled` / `aboutLocalBody`（en）改成 `context compaction or before automatic handoff` / `pre-compaction and pre-handoff`；中文已在 2.0.1 更新。重建 client.js 519,121 B；auto-memory-host 253,349 B。
+- 测试：`test/stubs/dsh-llm` 的 `BlockAssembler` 补齐 `push`（text 块）、`blocks()`、`finish={kind:'stop'}`；`runtime-settings.test.js` 新增 v2.0.2 用例验证 before-handoff 触发 autoSummarize、审计 completed/written>=1、只跑一次。`check-vendor-patches.mjs` 新增 vendor index/consolidate 与 host 锚点。

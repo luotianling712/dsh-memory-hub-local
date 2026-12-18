@@ -2558,7 +2558,7 @@ function registerConsolidation(ctx, store, options, recordResult, sessionMode) {
 			captures.set(session.id, cap);
 		}
 	});
-	ctx.on("agent/disposed", ({ agent }) => {
+	const runForAgent = (agent) => {
 		const cap = captures.get(agent.session.id);
 		if (cap === void 0) return;
 		const mode = sessionMode?.(agent.session) ?? "default";
@@ -2568,7 +2568,7 @@ function registerConsolidation(ctx, store, options, recordResult, sessionMode) {
 		}
 		if (!options.autoSummarize) return;
 		captures.delete(agent.session.id);
-		if (Math.max(agent.session.header.delegationDepth ?? 0, agent.options.subagentDepth ?? 0) > 0) {
+		if (Math.max(agent.session.header.delegationDepth ?? 0, agent.options?.subagentDepth ?? 0) > 0) {
 			if (cap.polluted === true) {
 				const parentId = agent.session.header.parentSession;
 				if (parentId !== void 0 && parentId !== agent.session.id) {
@@ -2593,7 +2593,7 @@ function registerConsolidation(ctx, store, options, recordResult, sessionMode) {
 					outcome = "no-transcript";
 					return;
 				}
-				const { provider, model } = agent.options;
+				const { provider, model } = agent.options ?? {};
 				if (provider === void 0 || model === void 0) {
 					outcome = "no-route";
 					return;
@@ -2767,6 +2767,9 @@ function registerConsolidation(ctx, store, options, recordResult, sessionMode) {
 		task.finally(() => {
 			active.delete(task);
 		});
+	};
+	ctx.on("agent/disposed", ({ agent }) => {
+		runForAgent(agent);
 	});
 	ctx.on("session/disposed", (session) => {
 		captures.delete(session.id);
@@ -2788,6 +2791,9 @@ function registerConsolidation(ctx, store, options, recordResult, sessionMode) {
 		flush: () => Promise.allSettled([...active]).then(() => void 0),
 		cleanup: (sessionId) => {
 			captures.delete(sessionId);
+		},
+		consolidateNow: (agent) => {
+			runForAgent(agent);
 		}
 	};
 }
@@ -6212,6 +6218,12 @@ function apply(ctx, config) {
 		if (event.type === "turn/start" || event.type === "user/message" || event.type === "request/header") modes.markStarted(session);
 	});
 	const consolidation = registerConsolidation(ctx, store, live, (run) => appendAudit(rootDir, run), sessionMode);
+	if (typeof config.onBeforeHandoff === "function") ctx.effect(() => config.onBeforeHandoff((session) => {
+		try {
+			const agent = ctx.get("agents")?.get(session.id);
+			if (agent !== void 0 && agent.options !== void 0) consolidation.consolidateNow(agent);
+		} catch {}
+	}), "dsh-auto-memory before-handoff consolidation");
 	ctx.inject(["connection"], (fiberCtx) => {
 		registerMemoryApi(fiberCtx, store, rootDir, live, modes, worktrees);
 	});

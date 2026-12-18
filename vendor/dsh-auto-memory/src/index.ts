@@ -48,6 +48,8 @@ export interface Config {
   staleAfterDays: number
   /** 记忆中枢共享设置句柄（由 dsh-memory-hub-local 的 index.js 注入；独立运行时缺失会拒绝挂载）。 */
   hubSettings?: unknown
+  /** v2.0.2：记忆中枢运行时钩子注册器（before-handoff）；独立挂载缺失时不注册。 */
+  onBeforeHandoff?: (handler: (session: { id: string }) => void) => (() => void) | void
 }
 
 export const Config: z<Config> = z.object({
@@ -94,6 +96,20 @@ export function apply(ctx: Context, config: Config): void {
 
   // v0.3.4：压缩不再写记忆，改由 dsh-memory-hub-local 的 recall-check 在 compaction/summary 时点自检。
   const consolidation = registerConsolidation(ctx, store, live, run => appendAudit(rootDir, run), sessionMode)
+  // v2.0.2：自动交接在压缩前归档旧会话，host 的 agent/disposed 在长驻会话里几乎不触发
+  // （实测审计里 0 条 consolidation 记录，历史上仅在退出时触发→全部 aborted）。
+  // 在「即将自动交接、旧会话归档前」主动固化一次，让 autoSummarize 这个设置真正有可用触发点；
+  // agent/disposed 的原挂点保留作兜底（已取走的 capture 不会重复固化）。
+  if (typeof config.onBeforeHandoff === 'function') {
+    ctx.effect(() => config.onBeforeHandoff!((session) => {
+      try {
+        const agent = ctx.get('agents')?.get(session.id)
+        if (agent !== undefined && (agent as { options?: unknown }).options !== undefined) {
+          consolidation.consolidateNow(agent)
+        }
+      } catch {}
+    }), 'dsh-auto-memory before-handoff consolidation')
+  }
 
   // P2-2:Web 面板 API(宿主半路由)。connection 服务由 web-app 组合提供,
   // 加载顺序晚于本插件——用 inject 回调等待服务就绪再注册(非 web 组合永不回调)。

@@ -231,7 +231,7 @@
       prefsCleanupDays: 'Idle cleanup: days without activity to count as idle',
       prefsSessionListLimit: 'Rows per session list page (default)',
       prefsRecallReportLimit: 'Max items listed in a recall report',
-      prefsRecallEnabled: 'Master switch for automatic recall checks (runs on context compaction; off leaves only manual recall_check)',
+      prefsRecallEnabled: 'Master switch for automatic recall checks (runs on context compaction or before automatic handoff; off leaves only manual recall_check)',
       prefsRecallOnTurnEnd: 'Also run the recall check after every turn (off by default; each turn when on)',
       prefsRecallInjectReminder: 'Remind me in the next turn when gaps are found',
       prefsRecallDedupe: 'Within a session, never repeat a reminder already shown',
@@ -381,7 +381,7 @@
       aboutInstructionsTitle: 'Instruction editor design reference: dsh-agent-instructions-editor 0.2.6 by MaRi23333',
       aboutInstructionsBody: 'Apache-2.0 AND MIT. The AGENTS.md instruction editor in this plugin follows its design to match the dsh-agent-instructions loader: budget display, per-group dedup, project-root discovery, optimistic save locking and hardened atomic writes. It is an independent implementation; none of its code was copied. Project:',
       aboutLocalTitle: 'Local additions',
-      aboutLocalBody: 'Recall self-check (recall_check), automatic session handoff (handoff_now and threshold triggers), session history search (session_history_*, backed by the host sessionQuery), compaction-point self-check reminders, AGENTS.md instruction editing, and the unified UI shell of this plugin are local additions, not derived from the third-party packages above.',
+      aboutLocalBody: 'Recall self-check (recall_check), automatic session handoff (handoff_now and threshold triggers), session history search (session_history_*, backed by the host sessionQuery), compaction-point and pre-handoff self-check reminders, AGENTS.md instruction editing, and the unified UI shell of this plugin are local additions, not derived from the third-party packages above.',
       aboutLicense: 'Full copyright and license texts ship with the package in THIRD-PARTY-NOTICES.md and LICENSE.',
     }
 
