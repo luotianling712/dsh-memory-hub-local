@@ -119,7 +119,7 @@ handoff:
 - **体验设置**：`backupEnabled`、`backupKeep`、`backupIntervalMinutes` 在数据保险库卡片的「备份设置」里调整。
 
 - **v0.4.0 默认备份范围与排除**：默认（`backup.full=false`）只保 core：记忆根目录（含 `.history`、`hub-settings.json`、`handoff.json`）、笔记库、`$DSH_HOME/AGENTS.md` 与 `~/.agents/AGENTS.md`。系统态数据集（sessions、storages、attachments、profiles、home-extra、desktop-userdata）要显式 `backup.full: true`；full 模式也排除可重建缓存（`session-search.db*`、`dsh-market/catalog-served`）与明文凭据（`.credentials.yaml`、`openai-gateway/api-key`、`video-settings-token`、`cordis.patch.yml`、`Network/Cookies`、`Local State`）。
-- **保留策略（v0.4.1 可调）**：`backupKeep` 是**最近快照的保底份数，不是总数上限**；`backupHourlyHours`（默认 24，0–168，0=关闭）控制每小时最新一份保留多少小时，`backupDailyDays`（默认 7，0–90，0=关闭）控制每天最新一份保留多少天；最近一份 `pre-restore` 始终受保护。三档叠加后的总份数可能高于 `backupKeep`（默认大约 30 份，实际取决于变化频率）。这三项（后两项在 0.4.1 新增）都在「数据保险库 → 备份设置」里可调。
+- **保留策略（v0.4.1 可调）**：`backupKeep` 是**最近快照的保底份数，不是总数上限**；`backupHourlyHours`（默认 24，0–168，0=关闭）是回看范围：最近多少小时内每小时从已有快照里留最新一份（不是备份间隔，不额外产生快照）；`backupDailyDays`（默认 7，0–90，0=关闭）是每天留最新一份的回看天数；快照产生频率由自动触发与 `backupIntervalMinutes` 定时备份检查间隔决定；最近一份 `pre-restore` 始终受保护。三档叠加后的总份数可能高于 `backupKeep`（默认大约 30 份，实际取决于变化频率）。这三项（后两项在 0.4.1 新增）都在「数据保险库 → 备份设置」里可调。
 
 ## 配置
 
