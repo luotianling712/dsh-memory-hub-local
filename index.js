@@ -26,7 +26,7 @@ import autoHandoff from './lib/auto-handoff-host.js'
 import sessionHistory from './lib/session-history-host.js'
 import sessionCleanup from './lib/session-cleanup-host.js'
 import instructions from './lib/instructions-host.js'
-import { createHubSettings, HUB_SETTING_FIELDS, HUB_SETTINGS_FILENAME } from './lib/hub-settings.js'
+import { createHubSettings, HUB_SETTING_FIELDS, hubSettingsDefaults, HUB_SETTINGS_FILENAME } from './lib/hub-settings.js'
 import { readJsonBody, writeJson, isLoopbackRequest } from './lib/http-guards.js'
 import vaultHost, { resolveUserDataDir } from './lib/vault-host.js'
 
@@ -38,14 +38,15 @@ export const name = 'dsh-memory-hub-local'
  */
 export const Config = z.object({
   // ---- 持久记忆（来自 dsh-auto-memory）----
-  maxBytes: z.number().default(16384),
+  // v0.3.29: 默认值统一取自 HUB_SETTING_FIELDS，这里不再写第二份数字。
+  maxBytes: z.number().default(HUB_SETTING_FIELDS.maxBytes.default),
   memoryDir: z.string(),
-  enableUserScope: z.boolean().default(true),
-  autoSummarize: z.boolean().default(false),
-  autoSummarizeMaxMemories: z.number().default(5),
-  autoSummarizeMaxTokens: z.number().default(2048),
-  minImportance: z.number().default(4),
-  staleAfterDays: z.number().default(0),
+  enableUserScope: z.boolean().default(HUB_SETTING_FIELDS.enableUserScope.default),
+  autoSummarize: z.boolean().default(HUB_SETTING_FIELDS.autoSummarize.default),
+  autoSummarizeMaxMemories: z.number().default(HUB_SETTING_FIELDS.autoSummarizeMaxMemories.default),
+  autoSummarizeMaxTokens: z.number().default(HUB_SETTING_FIELDS.autoSummarizeMaxTokens.default),
+  minImportance: z.number().default(HUB_SETTING_FIELDS.minImportance.default),
+  staleAfterDays: z.number().default(HUB_SETTING_FIELDS.staleAfterDays.default),
   // ---- 笔记（来自 @sivancola/dsh-note）----
   rootDir: z.string(), // 旧 pack 的顶层写法，保留作兼容；优先用 notes.rootDir
   notes: z.object({
@@ -54,7 +55,7 @@ export const Config = z.object({
   // ---- 自检（来自 dsh-recall-check）----
   recall: z.object({
     enabled: z.boolean().default(true),
-    reportLimit: z.number().default(40),
+    reportLimit: z.number().default(HUB_SETTING_FIELDS.recallReportLimit.default),
     injectReminder: z.boolean().default(true),
     dedupe: z.boolean().default(true),
     memoryDir: z.string().default(''),
@@ -103,15 +104,16 @@ function resolveNotesRoot(ctx, configured) {
 export const inject = ['tools', 'systemPrompt', 'webServer']
 
 export function apply(ctx, config = {}) {
+  const settingDefaults = hubSettingsDefaults()
   const memoryConfig = {
-    maxBytes: config.maxBytes ?? 16384,
+    maxBytes: config.maxBytes ?? settingDefaults.maxBytes,
     memoryDir: config.memoryDir,
-    enableUserScope: config.enableUserScope !== false,
-    autoSummarize: config.autoSummarize === true,
-    autoSummarizeMaxMemories: config.autoSummarizeMaxMemories ?? 5,
-    autoSummarizeMaxTokens: config.autoSummarizeMaxTokens ?? 2048,
-    minImportance: config.minImportance ?? 4,
-    staleAfterDays: config.staleAfterDays ?? 0,
+    enableUserScope: config.enableUserScope ?? settingDefaults.enableUserScope,
+    autoSummarize: config.autoSummarize ?? settingDefaults.autoSummarize,
+    autoSummarizeMaxMemories: config.autoSummarizeMaxMemories ?? settingDefaults.autoSummarizeMaxMemories,
+    autoSummarizeMaxTokens: config.autoSummarizeMaxTokens ?? settingDefaults.autoSummarizeMaxTokens,
+    minImportance: config.minImportance ?? settingDefaults.minImportance,
+    staleAfterDays: config.staleAfterDays ?? settingDefaults.staleAfterDays,
   }
 
   const notesConfig = {
@@ -120,7 +122,7 @@ export function apply(ctx, config = {}) {
 
   const recallConfig = {
     enabled: config.recall?.enabled !== false,
-    reportLimit: config.recall?.reportLimit ?? 40,
+    reportLimit: config.recall?.reportLimit ?? settingDefaults.recallReportLimit,
     injectReminder: config.recall?.injectReminder !== false,
     dedupe: config.recall?.dedupe !== false,
     // 未显式给目录时跟随记忆库与笔记库，不再各自猜默认路径
@@ -147,9 +149,16 @@ export function apply(ctx, config = {}) {
     legacyFile: join(memoryRootDir, 'settings.json'),
     // profile 配置作为这些开关/阈值的初始默认值：没有显式覆盖时生效值与 UI 显示都是它。
     defaults: {
+      // v0.3.29: 所有共享字段的 profile 值都传入 baseline，不再只传 5 个。
+      maxBytes: memoryConfig.maxBytes,
       enableUserScope: memoryConfig.enableUserScope,
+      minImportance: memoryConfig.minImportance,
+      staleAfterDays: memoryConfig.staleAfterDays,
+      autoSummarize: memoryConfig.autoSummarize,
+      autoSummarizeMaxMemories: memoryConfig.autoSummarizeMaxMemories,
       autoSummarizeMaxTokens: memoryConfig.autoSummarizeMaxTokens,
       recallEnabled: recallConfig.enabled,
+      recallReportLimit: recallConfig.reportLimit,
       recallInjectReminder: recallConfig.injectReminder,
       recallDedupe: recallConfig.dedupe,
     },

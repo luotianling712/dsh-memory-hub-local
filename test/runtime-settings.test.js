@@ -327,3 +327,52 @@ test('v0.3.24：createHubSettings defaults 参数只收合法字段，非法值�
   r = await s.update({ unknown: 1 })
   assert.equal(r.ok, false)
 })
+
+
+test('v0.3.29：默认基线两端口径一致——无覆盖值时 hub-settings values 与 auto-memory effective 相同', async () => {
+  const fetches = []
+  const h = mount({}, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
+  try {
+    const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+    const g = await callRoute(route)
+    assert.equal(g.body.values.autoSummarize, true)
+    assert.equal(g.body.values.maxBytes, 16384)
+    const cfgGet = fetches.find((f) => f.path === '/api/auto-memory/config.get')
+    const read = async () => (await cfgGet.fetch(new Request('http://127.0.0.1/api/auto-memory/config.get'))).json()
+    const before = await read()
+    for (const k of ['maxBytes', 'enableUserScope', 'minImportance', 'staleAfterDays', 'autoSummarize', 'autoSummarizeMaxMemories', 'autoSummarizeMaxTokens']) {
+      assert.equal(before.effective[k], g.body.values[k], k + ' must match hub-settings values')
+    }
+    const saved = await callRoute(route, { method: 'POST', body: { patch: { autoSummarize: false } } })
+    assert.equal(saved.status, 200)
+    assert.equal((await read()).effective.autoSummarize, false)
+    const reset = await callRoute(route, { method: 'POST', body: { patch: { autoSummarize: null } } })
+    assert.equal(reset.status, 200)
+    assert.equal(reset.body.values.autoSummarize, true)
+    assert.equal((await read()).effective.autoSummarize, true)
+  } finally {
+    h.restore()
+  }
+})
+
+test('v0.3.29：profile 显式设置的默认值在所有共享字段上生效并同步到两端', async () => {
+  const fetches = []
+  const h = mount({ maxBytes: 8192, autoSummarize: false, minImportance: 6, staleAfterDays: 3, autoSummarizeMaxMemories: 9 }, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
+  try {
+    const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+    const g = await callRoute(route)
+    assert.equal(g.body.values.maxBytes, 8192)
+    assert.equal(g.body.values.autoSummarize, false)
+    assert.equal(g.body.values.minImportance, 6)
+    assert.equal(g.body.values.staleAfterDays, 3)
+    assert.equal(g.body.values.autoSummarizeMaxMemories, 9)
+    const cfgGet = fetches.find((f) => f.path === '/api/auto-memory/config.get')
+    const read = async () => (await cfgGet.fetch(new Request('http://127.0.0.1/api/auto-memory/config.get'))).json()
+    const before = await read()
+    for (const k of ['maxBytes', 'autoSummarize', 'minImportance', 'staleAfterDays', 'autoSummarizeMaxMemories']) {
+      assert.equal(before.effective[k], g.body.values[k], k)
+    }
+  } finally {
+    h.restore()
+  }
+})

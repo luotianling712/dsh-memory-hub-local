@@ -3,6 +3,15 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 0.3.29 — 2026-12-18
+
+- 修复设置默认值分裂（实测：清空覆盖值后 `/api/memory-hub/settings` 显示 `autoSummarize=true`，而 `/api/auto-memory/config.get` 的 effective 为 false，自动固化实际被关闭）：
+  - `index.js` 的 Config 默认值改为直接引用 `HUB_SETTING_FIELDS`，不再另写一份数字；
+  - `memoryConfig` 的默认值取自 `hubSettingsDefaults()`，`hubSettings` 的 baseline 接收全部共享字段的 profile 值（此前只有 5 个）；
+  - auto-memory 的 live 配置在启动、读取 `config.get`、收到变更通知时都直接取 `hubSettings.values()`（默认基线 + 覆盖值），独立运行且无共享设置句柄时才回退到 overrides/profileDefaults；
+  - 新增回归测试：无覆盖值时 hub-settings values 与 auto-memory effective 的 7 个共享字段逐项相等；profile 显式设置的同名字段两端一致；保存/恢复默认后仍一致。
+- 测试：全量 85 条通过（新增 2 条）。已有用户在 `hub-settings.json` 的覆盖值行为不变。
+
 ## 0.3.28 — 2026-12-18
 
 - 修复 0.3.27 的问题：运行中的 Chromium 会独占 `Network/Cookies`、`Local Storage/leveldb/LOCK`、`Session Storage/LOCK` 等文件（EBUSY），导致 0.3.27 每次快照都被标为 `complete=false`、整份快照校验失败。现在 `desktop-userdata` 是 optional 数据集：其中个别文件读失败只记入 manifest 的 `optionalSkippedFiles` 与状态 `lastOptionalSkipped`，不再把整份快照标成不完整（真实缺失的必需数据仍会标 `complete=false`）；`LOCK` 文件直接跳过。
