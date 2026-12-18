@@ -9,6 +9,7 @@ import { apply } from '../index.js'
 import { apply as autoMemory } from '../packages/auto-memory/lib/auto-memory-host.js'
 import { AUTO_MEMORY_SETTING_KEYS, HUB_SETTING_FIELDS, createHubSettings } from 'dsh-memory-hub-core/hub-settings'
 import { readRecallUsage, summarizeRecallUsage } from 'dsh-memory-hub-core/recall-usage'
+import { renderReport } from '../packages/recall-check/lib/recall-check-host.js'
 
 function fakeCtx(services = {}) {
   const tools = []
@@ -332,8 +333,16 @@ test('v2.6.1：默认每轮回答结束后自动自检（准确性优先）；�
     emit('turn/end')
     const first = await waitFor(() => injected.find((item) => String(item?.content?.[0]?.text ?? '').includes('frobnicateWidget')))
     assert.ok(first, '默认每轮结束应自动自检并注入提醒')
-    assert.match(String(first.content[0].text), /本轮结束时/)
+    const firstText = String(first.content[0].text)
+    assert.match(firstText, /本轮结束时/)
+    assert.match(firstText, /不是全面价值判断/)
+    assert.match(firstText, /不等于本轮没有值得记的结论/)
+    assert.match(firstText, /决策、方法\/流程、边界条件、教训、验证数据或偏好/)
+    assert.doesNotMatch(firstText, /同轮登记 note-index/)
     assert.equal(existsSync(reportFile), true)
+    const firstReport = readFileSync(reportFile, 'utf8')
+    assert.match(firstReport, /## 自检范围/)
+    assert.match(firstReport, /不是对整轮结论价值的审计/)
 
     // 显式关闭每轮自检：新助手消息后的 turn/end 不再注入
     const saved = await callRoute(route, { method: 'POST', body: { patch: { recallOnTurnEnd: false } } })
@@ -761,4 +770,14 @@ test('v2.1.0：交接前不再自动调用整理 LLM；只有显式开启后的�
   } finally {
     h.restore()
   }
+})
+
+test('v2.6.2：零候选报告也声明只是词面覆盖，并提醒做结论复盘', () => {
+  const text = renderReport({ memoryFiles: 3, noteFiles: 33, total: 0, missing: [], weakOnly: [] }, 40)
+  assert.match(text, /未发现技术断言词级遗漏候选/)
+  assert.match(text, /## 自检范围/)
+  assert.match(text, /不是对整轮结论价值的审计/)
+  assert.match(text, /不等于本轮没有值得记录的结论/)
+  assert.match(text, /决策、方法\/流程、边界条件、教训、验证数据或偏好/)
+  assert.doesNotMatch(text, /手登记 note-index|同轮登记 note-index/)
 })

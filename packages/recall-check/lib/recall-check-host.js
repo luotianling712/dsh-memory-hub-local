@@ -102,6 +102,16 @@ export function checkSession(session, config, texts) {
 	return { ...result, memoryFiles: corpus.memoryFiles, noteFiles: corpus.noteFiles }
 }
 
+const REPORT_SCOPE_NOTE = [
+	'## 自检范围',
+	'',
+	'- 本报告只做**技术断言词**（文件名、路径、函数/接口名等）的词面覆盖扫描，不是对整轮结论价值的审计。',
+	'- **没有候选、或候选只是一次性现场文件名，都不等于本轮没有值得记录的结论。** 请另做结论复盘：本轮有没有值得长期保留的决策、方法/流程、边界条件、教训、验证数据或偏好？',
+	'- 记笔记用 note_write（frontmatter triggers 自动生成索引，不需要手动登记 note-index）；只有跨会话有复用价值的才写，现场值跳过。',
+].join('\n')
+
+const CONCLUSION_REVIEW_HINT = '注意：本检查只做技术断言词（文件名、路径、接口名等）的词面覆盖，不是全面价值判断；候选为空或只是现场文件名，不等于本轮没有值得记的结论。请同时回看整轮：有无值得长期保留的决策、方法/流程、边界条件、教训、验证数据或偏好？有则用 memory_write 或 note_write 记下（笔记索引自动生成，无需手登记 note-index）。'
+
 /** 把结果渲染成人可读的 Markdown */
 export function renderReport(result, limit) {
 	const lines = []
@@ -113,7 +123,9 @@ export function renderReport(result, limit) {
 	lines.push(`- 强断言未覆盖：${result.missing.length} 个；弱断言：${result.weakOnly.length} 个`)
 	lines.push('')
 	if (result.missing.length === 0) {
-		lines.push('未发现遗漏候选。')
+		lines.push('未发现技术断言词级遗漏候选。')
+		lines.push('')
+		lines.push(REPORT_SCOPE_NOTE)
 		return lines.join('\n')
 	}
 	lines.push('## 强断言候选（优先处理）')
@@ -132,6 +144,8 @@ export function renderReport(result, limit) {
 		lines.push('')
 		lines.push(result.weakOnly.map((m) => `\`${m.token}\``).join('、'))
 	}
+	lines.push('')
+	lines.push(REPORT_SCOPE_NOTE)
 	return lines.join('\n')
 }
 
@@ -194,8 +208,9 @@ export function apply(ctx, config = {}) {
 	const tool = defineTool({
 		name: 'recall_check',
 		description:
-			'记忆完整性自检：扫描当前会话里讲过的技术断言，比对记忆库与笔记库，列出「讲过但没记录」的候选。' +
-			'收尾时若怀疑有知识没记下来，用它确认。返回候选清单，需人工判断哪些是真漏。',
+			'记忆完整性自检（技术断言词级）：扫描当前会话里讲过的技术断言词（文件名、路径、函数/接口名等），比对记忆库与笔记库，列出「讲过但词面找不到」的候选。' +
+			'它只是词面覆盖扫描，不是对整轮是否值得记录的价值判断——没有候选或候选只是现场文件名，不等于本轮没有值得长期保留的决策、方法、边界或教训；请另做一次结论复盘。' +
+			'收尾时若怀疑有知识没记下来，可用它查漏；返回的候选清单需人工判断哪些是真漏。',
 		parameters: {},
 		output: {
 			schema: { type: 'string' },
@@ -264,16 +279,16 @@ export function apply(ctx, config = {}) {
 				})
 			} catch {}
 			const head = reason === 'compaction'
-				? `[记忆自检] 上下文刚发生压缩，压缩前的原文已移出当前窗口。全量扫描发现 ${result.missing.length} 条技术断言在记忆库/笔记库中找不到对应记录；其中 ${fresh.length} 条是新候选：${list}。`
+				? `[记忆自检] 上下文刚发生压缩，压缩前的原文已移出当前窗口。词面覆盖检查发现 ${result.missing.length} 条技术断言词在记忆库/笔记库中找不到对应记录；其中 ${fresh.length} 条是新候选：${list}。`
 				: reason === 'handoff'
-					? `[记忆自检] 上下文即将自动交接（旧会话将归档、新会话只带交接单）。全量扫描发现 ${result.missing.length} 条技术断言在记忆库/笔记库中找不到对应记录；其中 ${fresh.length} 条是新候选：${list}。`
-					: `[记忆自检] 本轮结束时发现 ${result.missing.length} 条技术断言在记忆库/笔记库中找不到对应记录；其中 ${fresh.length} 条是新候选：${list}。`
+					? `[记忆自检] 上下文即将自动交接（旧会话将归档、新会话只带交接单）。词面覆盖检查发现 ${result.missing.length} 条技术断言词在记忆库/笔记库中找不到对应记录；其中 ${fresh.length} 条是新候选：${list}。`
+					: `[记忆自检] 本轮结束时发现 ${result.missing.length} 条技术断言词在记忆库/笔记库中找不到对应记录；其中 ${fresh.length} 条是新候选：${list}。`
 			const advice = reason === 'compaction'
-				? '压缩后这些原文不会再回到上下文，请优先把其中确实值得长期保留的结论用 memory_write 或 note_write 写下来（笔记需同轮登记 note-index）；不确定值不值得记的可以跳过。'
+				? '压缩后这些原文不会再回到上下文，请优先把其中确实值得长期保留的结论用 memory_write 或 note_write 写下来。'
 				: reason === 'handoff'
-					? '旧会话归档后这些原文不会再回到新会话的上下文，请先用 memory_write 或 note_write 把其中确实值得长期保留的结论写下来，再完成交接（笔记需同轮登记 note-index）；不确定值不值得记的可以跳过。'
-					: '若其中有确实值得长期保留的结论，请用 memory_write 或 note_write 补记（笔记需同轮登记 note-index）。不确定是否值得记的可以跳过。'
-			const text = head + advice + '完整报告已写入 ~/.dsh/storages/dsh-recall-check/reports/。'
+					? '旧会话归档后这些原文不会再回到新会话的上下文，请先用 memory_write 或 note_write 把其中确实值得长期保留的结论写下来，再完成交接。'
+					: '若其中有确实值得长期保留的结论，请用 memory_write 或 note_write 补记。'
+			const text = head + advice + CONCLUSION_REVIEW_HINT + '不确定值不值得记的可以跳过。完整报告已写入 ~/.dsh/storages/dsh-recall-check/reports/。'
 			/**
 			 * `session/event` 回调运行在 Session.append() 的发布阶段；
 			 * `agent.inject()` 会向该会话写入 `agent/inbox/spliced`，
