@@ -137,3 +137,10 @@
 - **权限口径**：`readMemoryDocs` 的 project 层按目录内 `.auto-memory-project.json` 的 `cwd` 与当前会话 `exec.agent.session.header.cwd` 匹配（无 cwd 不含 project 层），`enableUserScope=false` 剔除 user 层；与 `memory_search` 的跨项目隔离一致。
 - **本机数据迁移**：19 篇笔记补 frontmatter triggers（来自旧 note-index 表 19 行，按「、」拆子词，每篇 1~5 个）；`note-index` 记忆改为自动索引用法指针（`note-index` 无手维护表时 lint 要求每篇笔记有 triggers，缺则 error）；`content-routing-scheme`/`memory-maintenance-protocol` 同步改写。备份 `src-backups/memory-hub-2.5.0-data`。
 - **测试**：自有 129/129（新增 `test/knowledge.test.js` 7 条）；vendor 298/298；`check-vendor-patches` 全过。版本 2.4.0→2.5.0（root + 9 子包 + core 依赖）；tag `v2.5.0`；10 个 `*-2.5.0.tgz`。
+
+## v2.6.0 `memory_write` 写入查重提示（不阻塞）
+
+- **vendor `src/tools.ts`**：`memory_write` 写入成功后对 `store.listAll(cwd)` 可见范围内其它记忆（排除同名同 scope、disabled、superseded）用 `nameCoverage`/`descriptionSimilarity` 取大值，≥0.45 取前 3 条，返回 `similar: [{name, scope, score}]`（0.01 精度）；输出 schema 增加可选 `similar`（`additionalProperties:false`）；渲染追加「可能重复（仅提示，不阻塞）：…；可 memory_read 对照后合并或改名」。写入/索引/不发报错照常。复用 `src/matching.ts` 既有实现，无新依赖。
+- **测试/构建**：新增 `vendor/dsh-auto-memory/tests/write-similar.spec.ts`（相近→提示；同名更新不提示自己；无关不提示）；vendor 299/299、自有 129/129、补丁锚点全过；`node tools/build-client.mjs` 重新生成 vendor lib 与 `packages/auto-memory/lib/auto-memory-host.js`（255,434 B），`client.js` 未变。
+- **评分/停止**：v2.5.0→v2.6.0 总分 78.45→79.55（Δ+1.10），准确性 8.5→8.5、成本 7.0→7.0、架构 7.5→8.0、便利 8.5→9.0，其余持平；W=2（中修），ROI 0.55 分/点；G1–G7 全过 → publishable=true、meaningful=false → 「收尾性提升，停止继续改造」。详见 `REVIEW-20261218-v2.6.0.md`。
+- **版本/发布**：2.5.0→2.6.0（root + 9 子包 + core 依赖同步）；tag `v2.6.0`；10 个 `*-2.6.0.tgz`。

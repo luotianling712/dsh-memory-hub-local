@@ -220,7 +220,7 @@ npm install                              # 根目录安装工作区链接（9 �
 cd vendor/dsh-auto-memory && npm ci      # 仅首次/升级上游后；node_modules 与 lib 不入库
 cd ../.. && node tools/build-client.mjs  # tsdown 构建 host+client → 组装 client.js → rolldown 生产压缩 → 同步 packages/auto-memory/lib/auto-memory-host.js（SKIP_CLIENT_MINIFY=1 可跳过压缩调试）
 node tools/check-vendor-patches.mjs     # 校验 vendor 源与构建产物的补丁锚点
-node --test "test/*.test.js"            # 本包自有回归测试（v2.5.0 为 129 条，含拆包契约、设置单源/迁移/手动整理/热升级/按需加载/默认值/skills 备份、统一检索用例）
+node --test "test/*.test.js"            # 本包自有回归测试（v2.6.0 为 129 条，含拆包契约、设置单源/迁移/手动整理/热升级/按需加载/默认值/skills 备份、统一检索用例；vendor 299 条）
 cd vendor/dsh-auto-memory && npm test   # vendor 上游 vitest（v2.2.0 起 298/298 全绿：测试 setup 挂真实 hub-settings 句柄，旧 settings.spec 改为当前契约）
 node tools/pack-packages.mjs --out <目录>  # 产出 core + 8 子包 + 整包共 10 个 tgz（另有 --skip-build）
 ```
@@ -231,7 +231,7 @@ node tools/pack-packages.mjs --out <目录>  # 产出 core + 8 子包 + 整包�
 
 ## 版本号规则
 
-版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是上游源码树 + tsdown 真构建，**v2.0.0** 是把 8 个宿主模块拆成独立 npm 包并抽出共享 core，**v2.1.0** 是设置单源 / 配置源统一 / 交接时点撤掉自动整理 LLM 的架构级修复（有自动备份迁移），**v2.2.0** 是收尾优化（按需动态加载、client 压缩、vendor 测试全绿与旧 profile 清理），**v2.2.1** 是把备份保留窗口默认值定为 6h/3d 的极小更新（并修复热升级后默认基线不刷新），**v2.3.0** 是把用户 skill 层 `$DSH_HOME/skills` 纳入保险库 core 的一般版本更新，**v2.4.0** 是注入确定性（超预算不再按 query 丢记忆）与 `/status` 热升级版本自检，**v2.5.0** 是统一知识检索 `knowledge_search` 与笔记 frontmatter `triggers` 自动索引。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
+版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是上游源码树 + tsdown 真构建，**v2.0.0** 是把 8 个宿主模块拆成独立 npm 包并抽出共享 core，**v2.1.0** 是设置单源 / 配置源统一 / 交接时点撤掉自动整理 LLM 的架构级修复（有自动备份迁移），**v2.2.0** 是收尾优化（按需动态加载、client 压缩、vendor 测试全绿与旧 profile 清理），**v2.2.1** 是把备份保留窗口默认值定为 6h/3d 的极小更新（并修复热升级后默认基线不刷新），**v2.3.0** 是把用户 skill 层 `$DSH_HOME/skills` 纳入保险库 core 的一般版本更新，**v2.4.0** 是注入确定性（超预算不再按 query 丢记忆）与 `/status` 热升级版本自检，**v2.5.0** 是统一知识检索 `knowledge_search` 与笔记 frontmatter `triggers` 自动索引，**v2.6.0** 是 `memory_write` 写入后的相近记忆查重提示（不阻塞）。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
 
 ## 授权
 

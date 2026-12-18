@@ -3089,12 +3089,24 @@ function registerMemoryTools(ctx, store, config, options = {}) {
 					indexLevel: {
 						type: "string",
 						enum: ["getting-full", "near-cap"]
+					},
+					similar: {
+						type: "array",
+						items: {
+							type: "object",
+							additionalProperties: false,
+							properties: {
+								name: { type: "string" },
+								scope: { type: "string" },
+								score: { type: "number" }
+							}
+						}
 					}
 				}
 			},
 			render: (_args, value) => [{
 				type: "text",
-				text: `Memory ${value.operation}: ${value.name} (${value.scope}${value.pinned ? ", pinned" : ""})${value.procedurePendingReview ? " — procedure awaiting review in Memory Library" : ""}${(value.redacted ?? 0) > 0 ? ` — ⚠ ${String(value.redacted)} secret(s) detected and redacted; do not store credentials in memories` : ""}${value.indexLevel === "getting-full" ? " — note: the memory index is filling up" : ""}${value.indexLevel === "near-cap" ? " — note: the memory index is near its budget; consider merging related memories instead of adding new ones" : ""}`
+				text: `Memory ${value.operation}: ${value.name} (${value.scope}${value.pinned ? ", pinned" : ""})${value.procedurePendingReview ? " — procedure awaiting review in Memory Library" : ""}${(value.redacted ?? 0) > 0 ? ` — ⚠ ${String(value.redacted)} secret(s) detected and redacted; do not store credentials in memories` : ""}${value.indexLevel === "getting-full" ? " — note: the memory index is filling up" : ""}${value.indexLevel === "near-cap" ? " — note: the memory index is near its budget; consider merging related memories instead of adding new ones" : ""}${Array.isArray(value.similar) && value.similar.length > 0 ? ` — 可能重复（仅提示，不阻塞）：` + value.similar.map((item) => `${item.name} (${item.scope}, ${Math.round(item.score * 100)}%)`).join("、") + "；可 memory_read 对照后合并或改名" : ""}`
 			}]
 		},
 		async execute(args, exec) {
@@ -3135,6 +3147,19 @@ function registerMemoryTools(ctx, store, config, options = {}) {
 				recordRecallWrite(`${args.title ?? ""}\n${args.description ?? ""}\n${args.body ?? ""}`, "memory");
 			} catch {}
 			const operation = existing === null || existing.scope !== scope ? "created" : "updated";
+			let similar = [];
+			try {
+				const readable = policy.scopes();
+				similar = (await store.listAll(cwd)).filter((item) => readable.includes(item.scope) && !(item.name === name && item.scope === scope) && item.disabled !== true && item.status !== "superseded").map((item) => ({
+					name: item.name,
+					scope: item.scope,
+					score: Math.max(nameCoverage(item.name, name), descriptionSimilarity(item.description, args.description))
+				})).filter((item) => item.score >= .45).sort((a, b) => b.score - a.score).slice(0, 3).map((item) => ({
+					name: item.name,
+					scope: item.scope,
+					score: Math.round(item.score * 100) / 100
+				}));
+			} catch {}
 			const budgetNow = indexByteBudget(config.maxBytes);
 			const idxBytes = (policy.user && scope !== "user" ? Buffer.byteLength(store.readIndexSync("user") ?? "", "utf8") : 0) + Buffer.byteLength(store.readIndexSync(scope, cwd) ?? "", "utf8");
 			const indexLevel = indexLevelFor(budgetNow > 0 ? idxBytes / budgetNow : 0);
@@ -3145,7 +3170,8 @@ function registerMemoryTools(ctx, store, config, options = {}) {
 				pinned: (args.pinned ?? existing?.pinned) === true,
 				...saved?.procedure === true && saved.status !== "verified" ? { procedurePendingReview: true } : {},
 				...secretHits > 0 ? { redacted: secretHits } : {},
-				...indexLevel !== void 0 ? { indexLevel } : {}
+				...indexLevel !== void 0 ? { indexLevel } : {},
+				...similar.length > 0 ? { similar } : {}
 			};
 		},
 		presentCall: (args) => ({

@@ -30,6 +30,7 @@ import { recordRecallWrite } from './recall-usage.js'
 import { expandLinks } from './links.ts'
 import { isEventDate } from './event-date.ts'
 import type { MemoryScope, SessionMemoryMode } from './types.ts'
+import { descriptionSimilarity, nameCoverage } from './matching.ts'
 
 const recallFields = {
   event: { type: 'boolean', description: '这条记忆是一次独立记录的事件' },
@@ -175,9 +176,13 @@ export function registerMemoryTools(ctx: Context, store: MemoryStore, config: { 
           redacted: { type: 'integer' },
           procedurePendingReview: { type: 'boolean' },
           indexLevel: { type: 'string', enum: ['getting-full', 'near-cap'] },
+          similar: {
+            type: 'array',
+            items: { type: 'object', additionalProperties: false, properties: { name: { type: 'string' }, scope: { type: 'string' }, score: { type: 'number' } } },
+          },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: `Memory ${value.operation}: ${value.name} (${value.scope}${value.pinned ? ', pinned' : ''})${value.procedurePendingReview ? ' — procedure awaiting review in Memory Library' : ''}${(value.redacted ?? 0) > 0 ? ` — ⚠ ${String(value.redacted)} secret(s) detected and redacted; do not store credentials in memories` : ''}${value.indexLevel === 'getting-full' ? ' — note: the memory index is filling up' : ''}${value.indexLevel === 'near-cap' ? ' — note: the memory index is near its budget; consider merging related memories instead of adding new ones' : ''}` }],
+      render: (_args, value) => [{ type: 'text', text: `Memory ${value.operation}: ${value.name} (${value.scope}${value.pinned ? ', pinned' : ''})${value.procedurePendingReview ? ' — procedure awaiting review in Memory Library' : ''}${(value.redacted ?? 0) > 0 ? ` — ⚠ ${String(value.redacted)} secret(s) detected and redacted; do not store credentials in memories` : ''}${value.indexLevel === 'getting-full' ? ' — note: the memory index is filling up' : ''}${value.indexLevel === 'near-cap' ? ' — note: the memory index is near its budget; consider merging related memories instead of adding new ones' : ''}${Array.isArray(value.similar) && value.similar.length > 0 ? ` — 可能重复（仅提示，不阻塞）：` + value.similar.map((item: { name: string, scope: string, score: number }) => `${item.name} (${item.scope}, ${Math.round(item.score * 100)}%)`).join('、') + '；可 memory_read 对照后合并或改名' : ''}` }],
     },
     async execute(args, exec) {
       const policy = access(exec.agent?.session)
@@ -231,6 +236,19 @@ export function registerMemoryTools(ctx: Context, store: MemoryStore, config: { 
         recordRecallWrite(`${args.title ?? ''}\n${args.description ?? ''}\n${args.body ?? ''}`, 'memory')
       } catch {}
       const operation: 'created' | 'updated' = existing === null || existing.scope !== scope ? 'created' : 'updated'
+      // 轻量查重提示：同权限可见范围内，描述相近或名称高度覆盖的其他记忆；只提示不阻塞（v2.6.0）
+      let similar: Array<{ name: string, scope: MemoryScope, score: number }> = []
+      try {
+        const readable = policy.scopes()
+        const pool = await store.listAll(cwd)
+        similar = pool
+          .filter((item) => readable.includes(item.scope) && !(item.name === name && item.scope === scope) && item.disabled !== true && item.status !== 'superseded')
+          .map((item) => ({ name: item.name, scope: item.scope, score: Math.max(nameCoverage(item.name, name), descriptionSimilarity(item.description, args.description)) }))
+          .filter((item) => item.score >= 0.45)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 3)
+          .map((item) => ({ name: item.name, scope: item.scope, score: Math.round(item.score * 100) / 100 }))
+      } catch {}
       // 索引硬顶回执(1.7.0 引入,1.8.0 升两级——受 Claude Code 官方 auto-memory
       // 近限提示启发):75% 温和预告,90% 强提示建议合并。口径=注入整段(两层
       // 索引和;scope=user 时不再叠 user 层防双计,审查 major 修复)。劝告不阻断。
@@ -246,6 +264,7 @@ export function registerMemoryTools(ctx: Context, store: MemoryStore, config: { 
         ...(saved?.procedure === true && saved.status !== 'verified' ? { procedurePendingReview: true } : {}),
         ...(secretHits > 0 ? { redacted: secretHits } : {}),
         ...(indexLevel !== undefined ? { indexLevel } : {}),
+        ...(similar.length > 0 ? { similar } : {}),
       }
     },
     presentCall: args => ({ card: 'generic', title: `Memory write: ${String(args.name)}`, kind: 'other', rawInput: args }),

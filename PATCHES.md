@@ -30,6 +30,8 @@
    （原 `"profile"` 会把内置默认也误标为 profile）；`override` 不变。
 7. 文案中文化：7 个 `memory_*` 工具描述、参数描述、静态报错与超长报错统一为中文。
 
+8. v2.6.0：`memory_write` 写入后轻量查重提示（可选输出 `similar`，最多 3 条，不阻塞写入）；复用 `src/matching.ts` 的 `nameCoverage`/`descriptionSimilarity`，无新依赖。
+
 ## lib/note-host.js（上游源码）
 
 1. `updateNote()`：读-校验-写在 `withFileLock(path)` 内完成，防并发覆盖。

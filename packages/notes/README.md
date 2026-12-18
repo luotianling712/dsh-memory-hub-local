@@ -1,4 +1,4 @@
-# dsh-memory-hub-notes 2.5.0
+# dsh-memory-hub-notes 2.6.0
 
 本地 Markdown 笔记库：note_* 工具、标签/待办/搜索/会话沉淀与 /api/dsh-note 路由。它是记忆中枢整包的「笔记」标签页宿主实现，整合改造自 @sivancola/dsh-note（Sivan，MIT）。
 

@@ -3,6 +3,15 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.6.0 — 2026-12-18
+
+**一般版本更新（`memory_write` 写入查重提示，不阻塞）**：
+
+- `memory_write` 写入成功后对同权限可见范围内的其它记忆做轻量相似度扫描（`nameCoverage` 或 `descriptionSimilarity` 取大值 ≥0.45，排除同名同 scope、disabled、superseded），最多 3 条按分降序放入可选输出 `similar: [{name, scope, score}]`（0.01 精度）；渲染文本追加「可能重复（仅提示，不阻塞）：…；可 memory_read 对照后合并或改名」。写入/索引照常成功，不阻断；复用 `src/matching.ts` 既有实现，无新依赖。
+- 新增 `vendor/dsh-auto-memory/tests/write-similar.spec.ts`（相近提示、同名更新不提醒、无关不提醒）；重新构建 vendor lib 与 `packages/auto-memory/lib/auto-memory-host.js`（255,434 B）；`client.js` 未变（确定性构建）；自有 129/129、vendor 299/299、补丁锚点全过。
+- 对应 REVIEW-20261218.md 问题 3 的「写入侧查重提示」子项；冲突检测与 `compaction` dry-run 仍未做。
+- **评分（SCORING v1.1）**：v2.5.0→v2.6.0 总分 **78.45→79.55（Δ+1.10）**，准确性 8.5→8.5、成本 7.0→7.0、架构 7.5→8.0、便利 8.5→9.0，其余持平；W=2（中修），ROI **0.55 分/点**。G1–G7 全过（publishable=true），但 Δ总分 1.10 <3.0 且 ROI 0.55 <1.5 → **判定「通过门禁但提升过小/性价比过低，作为收尾性提升记录，停止继续改造」**。详见 `REVIEW-20261218-v2.6.0.md`、`scores/v2.6.0.json`。
+
 ## 2.5.0 — 2026-12-18
 
 **一般版本更新（统一知识检索 knowledge_search + 自动笔记索引）**：
