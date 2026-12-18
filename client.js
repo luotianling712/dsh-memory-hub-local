@@ -9060,9 +9060,9 @@ window.__ModuleLoader__.load({
       prefsEnableUserScope: '启用跨工作区共享的用户记忆',
       prefsMinImportance: '自动带入记忆的最低重要度（0–10）',
       prefsStaleAfterDays: '记忆多少天未更新后不再自动带入（0 = 关闭）',
-      prefsAutoSummarize: '会话结束后自动整理并保存记忆',
-      prefsAutoSummarizeMaxMemories: '每次自动整理最多新增几条记忆',
-      prefsAutoSummarizeMaxTokens: '自动整理时单次模型输出上限（token）',
+      prefsAutoSummarize: '允许手动整理记忆（默认关；不再自动触发，只在明确要求整理时运行）',
+      prefsAutoSummarizeMaxMemories: '每次手动整理最多新增几条记忆',
+      prefsAutoSummarizeMaxTokens: '手动整理时单次模型输出上限（token）',
       prefsImportSources: '从哪些目录导入外部记忆',
       prefsBodyChars: '记忆正文上限（字符）',
       prefsDescriptionChars: '记忆描述上限（字符）',
@@ -9083,7 +9083,42 @@ window.__ModuleLoader__.load({
       prefsLoadFailed: '读取设置失败',
       prefsLoading: '正在读取设置…',
       prefsReset: '恢复默认',
-      prefsMemoryIntro: '以下设置属于「记忆」栏目：自动带入的记忆大小、写入上限、自动整理与旧版本保留。',
+      prefsNoChanges: '没有改动，无需保存。',
+      prefsSourceOverride: '已覆盖',
+      prefsSourceProfile: '来自 profile',
+      prefsSourceDefault: '内置默认',
+      prefsResetField: '恢复默认',
+      prefsHandoffEnabled: '启用自动交接（达到阈值时提醒模型写交接单并换新会话）',
+      prefsHandoffRatio: '上下文用到多少比例时触发（0.01–1；0.5 = 50%）',
+      prefsHandoffTokens: '上下文达到多少 token 时触发（0 = 只用比例阈值）',
+      prefsHandoffCooldown: '同一会话两次交接提醒的最小间隔（毫秒；600000 = 10 分钟）',
+      statusTitle: '运行状态（诊断）',
+      statusIntro: '只读诊断：模块是否真的挂载、当前设置来自哪里、最近一次交接/自检/整理活动。',
+      statusRefresh: '刷新状态',
+      statusLoading: '正在读取运行状态…',
+      statusLoadFailed: '读取运行状态失败',
+      statusVersion: '版本',
+      statusModules: '已挂载模块',
+      statusSettings: '设置来源',
+      statusSettingsValue: '覆盖 {o} · profile {p} · 内置 {d}（共 {total} 项）',
+      statusHandoff: '交接',
+      statusExtraLlm: '交接前额外 LLM 调用：{n}',
+      statusRecall: '自检',
+      statusRecallValue: '自动自检 {enabled} · 每轮 {turnEnd} · 交接前 {beforeHandoff}',
+      statusMaintenance: '记忆整理',
+      statusMaintenanceValue: '{mode} · 手动整理开关 {enabled} · 单次上限 {maxMemories} 条 / {maxTokens} token',
+      statusMaintenanceOn: '已开启',
+      statusMaintenanceOff: '未开启',
+      statusManualOnly: '仅手动（memory_consolidate）',
+      statusLastHandoff: '最近交接提醒',
+      statusLastRecall: '最近自检',
+      statusLastConsolidation: '最近整理',
+      statusNone: '暂无记录',
+      statusLastRecallValue: '{time} · {reason} · 遗漏 {missing} 条 / 新候选 {fresh} 条 · 已提醒 {injected}',
+      statusLastConsolidationValue: '{time} · {trigger} · {outcome} · 候选 {candidates} 条 / 写入 {written} 条',
+      statusYes: '是',
+      statusNo: '否',
+      prefsMemoryIntro: '以下设置属于「记忆」栏目：自动带入的记忆大小、写入上限、手动整理与旧版本保留。每个字段标出当前来源；「已覆盖」的字段可单独恢复默认。',
       prefsSessionsTitle: '会话设置',
       prefsSessionsIntro: '以下设置属于「会话」栏目：闲置多久算闲置的判定天数，以及会话列表每页条数。',
       prefsVaultSettings: '备份设置',
@@ -9243,9 +9278,9 @@ window.__ModuleLoader__.load({
       prefsEnableUserScope: 'Enable user memories shared across workspaces',
       prefsMinImportance: 'Minimum importance for auto-included memories (0–10)',
       prefsStaleAfterDays: 'Stop auto-including a memory after this many days without updates (0 = off)',
-      prefsAutoSummarize: 'Organize and save memories automatically at session end',
-      prefsAutoSummarizeMaxMemories: 'Max new memories per auto-organize run',
-      prefsAutoSummarizeMaxTokens: 'Model output limit per auto-organize run (tokens)',
+      prefsAutoSummarize: 'Allow manual memory consolidation (off by default; no automatic runs, only when explicitly requested)',
+      prefsAutoSummarizeMaxMemories: 'Max new memories per manual consolidate run',
+      prefsAutoSummarizeMaxTokens: 'Model output limit per manual consolidate run (tokens)',
       prefsImportSources: 'Directories to import external memories from',
       prefsBodyChars: 'Memory body limit (characters)',
       prefsDescriptionChars: 'Memory description limit (characters)',
@@ -9266,7 +9301,42 @@ window.__ModuleLoader__.load({
       prefsLoadFailed: 'Failed to load settings',
       prefsLoading: 'Loading settings…',
       prefsReset: 'Reset to defaults',
-      prefsMemoryIntro: 'These settings belong to Memory: how much memory is auto-included, write limits, auto-organize and old-version retention.',
+      prefsNoChanges: 'Nothing changed; nothing to save.',
+      prefsSourceOverride: 'Overridden',
+      prefsSourceProfile: 'From profile',
+      prefsSourceDefault: 'Built-in default',
+      prefsResetField: 'Reset to default',
+      prefsHandoffEnabled: 'Enable automatic handoff (remind the model to write a handoff and switch sessions at the threshold)',
+      prefsHandoffRatio: 'Trigger when this share of context is used (0.01–1; 0.5 = 50%)',
+      prefsHandoffTokens: 'Trigger at this many tokens (0 = ratio only)',
+      prefsHandoffCooldown: 'Minimum wait between handoff reminders in one session (ms; 600000 = 10 minutes)',
+      statusTitle: 'Runtime status (diagnostics)',
+      statusIntro: 'Read-only diagnostics: whether modules are really mounted, where settings come from, and the latest handoff / recall / consolidation activity.',
+      statusRefresh: 'Refresh status',
+      statusLoading: 'Loading runtime status…',
+      statusLoadFailed: 'Could not load runtime status',
+      statusVersion: 'Version',
+      statusModules: 'Mounted modules',
+      statusSettings: 'Setting sources',
+      statusSettingsValue: 'override {o} · profile {p} · default {d} ({total} total)',
+      statusHandoff: 'Handoff',
+      statusExtraLlm: 'Extra LLM calls before handoff: {n}',
+      statusRecall: 'Recall',
+      statusRecallValue: 'auto recall {enabled} · every turn {turnEnd} · before handoff {beforeHandoff}',
+      statusMaintenance: 'Memory consolidation',
+      statusMaintenanceValue: '{mode} · manual switch {enabled} · per-run limits {maxMemories} items / {maxTokens} tokens',
+      statusMaintenanceOn: 'on',
+      statusMaintenanceOff: 'off',
+      statusManualOnly: 'manual only (memory_consolidate)',
+      statusLastHandoff: 'Latest handoff reminder',
+      statusLastRecall: 'Latest recall check',
+      statusLastConsolidation: 'Latest consolidation',
+      statusNone: 'No activity recorded',
+      statusLastRecallValue: '{time} · {reason} · missing {missing} / fresh {fresh} · injected {injected}',
+      statusLastConsolidationValue: '{time} · {trigger} · {outcome} · candidates {candidates} / written {written}',
+      statusYes: 'yes',
+      statusNo: 'no',
+      prefsMemoryIntro: 'These settings belong to Memory: how much memory is auto-included, write limits, manual consolidation and old-version retention. Every field shows its current source; an overridden field can be reset on its own.',
       prefsSessionsTitle: 'Session settings',
       prefsSessionsIntro: 'These settings belong to Sessions: how many days without activity count as idle, and rows per session list.',
       prefsVaultSettings: 'Backup settings',
@@ -9453,6 +9523,16 @@ window.__ModuleLoader__.load({
 .mh-btn{appearance:none;border:1px solid var(--dsw-alias-border-l1,#dce2ea);background:var(--dsw-alias-bg-layer-1,#fff);color:inherit;padding:7px 14px;border-radius:8px;font:inherit;font-size:13px;cursor:pointer;}
 .mh-btn-primary{border-color:transparent;background:var(--dsw-alias-brand-primary,#315fb3);color:#fff;}
 .mh-btn:disabled{opacity:.55;cursor:default;}
+.mh-btn-small{padding:2px 8px;font-size:11px;border-radius:6px;line-height:1.5;}
+.mh-field-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px;}
+.mh-field-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.mh-field-meta{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.mh-badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;line-height:1.6;border:1px solid var(--dsw-alias-border-l1,#dce2ea);color:var(--dsw-alias-label-secondary,#536174);background:var(--dsw-alias-bg-base,#f8f9fb);}
+.mh-badge-override{border-color:#9bb4d8;color:#315fb3;background:rgba(49,95,179,.08);}
+.mh-badge-profile{border-color:#c9b47a;color:#7a5b12;background:rgba(201,180,122,.12);}
+.mh-status-row{display:flex;gap:10px;align-items:flex-start;padding:5px 0;border-bottom:1px dashed var(--dsw-alias-border-l1,#dce2ea);font-size:12px;line-height:1.55;}
+.mh-status-row:last-of-type{border-bottom:0;}
+.mh-status-label{flex:0 0 132px;color:var(--dsw-alias-label-secondary,#536174);}
 .mh-notice{font-size:12px;color:var(--dsw-alias-label-secondary,#536174);}
 .mh-doc{max-height:340px;overflow:auto;margin:8px 0 0;padding:12px 14px;border-radius:10px;background:var(--dsw-alias-bg-layer-2,#eff2f6);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-word;}
 .mh-history{margin:6px 0 0;padding-left:18px;font-size:12px;}
@@ -9520,37 +9600,7 @@ window.__ModuleLoader__.load({
     }
 
     function HandoffPanel({ t, hub }) {
-      const [config, setConfig] = React.useState(null)
       const [docs, setDocs] = React.useState(null)
-      const [draft, setDraft] = React.useState(null)
-      const [notice, setNotice] = React.useState('')
-      const [busy, setBusy] = React.useState(false)
-      const [reload, setReload] = React.useState(0)
-
-      const toDraft = (cfg) => ({
-        enabled: cfg.enabled === true,
-        ratioPercent: Math.round(Number(cfg.thresholdRatio) * 100),
-        thresholdTokens: Number(cfg.thresholdTokens) || 0,
-        cooldownSeconds: Math.round((Number(cfg.cooldownMs) || 0) / 1000),
-      })
-
-      React.useEffect(() => {
-        let cancelled = false
-        const run = async () => {
-          try {
-            const res = await fetch('/api/memory-hub/handoff', { credentials: 'same-origin', cache: 'no-store' })
-            if (!res.ok) throw new Error('HTTP ' + res.status)
-            const data = await res.json()
-            if (cancelled) return
-            setConfig(data.config || null)
-            setDraft(data.config ? toDraft(data.config) : null)
-          } catch {
-            if (!cancelled) setNotice(t('handoffLoadFailed'))
-          }
-        }
-        run()
-        return () => { cancelled = true }
-      }, [reload, t])
 
       React.useEffect(() => {
         let cancelled = false
@@ -9569,120 +9619,7 @@ window.__ModuleLoader__.load({
         }
         run()
         return () => { cancelled = true }
-      }, [hub, reload])
-
-      const save = async (patch) => {
-        if (busy) return
-        setBusy(true)
-        setNotice('')
-        try {
-          const res = await fetch('/api/memory-hub/handoff', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            credentials: 'same-origin',
-            body: JSON.stringify({ action: 'config', patch }),
-          })
-          const data = await res.json()
-          if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status))
-          setConfig(data.config)
-          setDraft(toDraft(data.config))
-          setNotice(t('handoffSaved'))
-          setReload((value) => value + 1)
-        } catch (error) {
-          setNotice(t('handoffSaveFailed') + '：' + (error && error.message ? error.message : String(error)))
-        } finally {
-          setBusy(false)
-        }
-      }
-
-      const field = (label, control) => createEl(
-        'label',
-        { className: 'mh-field' },
-        createEl('span', { className: 'mh-field-label' }, label),
-        control,
-      )
-
-      const form = config === null || draft === null
-        ? createEl('p', { className: 'mh-muted' }, t('handoffLoading'))
-        : createEl(
-            'form',
-            {
-              className: 'mh-form',
-              onSubmit: (event) => {
-                event.preventDefault()
-                save({
-                  enabled: draft.enabled,
-                  thresholdRatio: draft.ratioPercent / 100,
-                  thresholdTokens: Number(draft.thresholdTokens),
-                  cooldownMs: Number(draft.cooldownSeconds) * 1000,
-                })
-              },
-            },
-            createEl(
-              'label',
-              { className: 'mh-check' },
-              createEl('input', {
-                type: 'checkbox',
-                checked: draft.enabled,
-                disabled: busy,
-                onChange: (event) => setDraft({ ...draft, enabled: event.target.checked }),
-              }),
-              createEl('span', null, t('handoffEnabled')),
-            ),
-            field(
-              t('handoffRatio'),
-              createEl('input', {
-                className: 'mh-input',
-                type: 'number',
-                min: 1,
-                max: 100,
-                step: 1,
-                value: draft.ratioPercent,
-                disabled: busy,
-                onChange: (event) => setDraft({ ...draft, ratioPercent: Number(event.target.value) }),
-              }),
-            ),
-            field(
-              t('handoffTokens'),
-              createEl('input', {
-                className: 'mh-input',
-                type: 'number',
-                min: 0,
-                step: 1000,
-                value: draft.thresholdTokens,
-                disabled: busy,
-                onChange: (event) => setDraft({ ...draft, thresholdTokens: Number(event.target.value) }),
-              }),
-            ),
-            field(
-              t('handoffCooldown'),
-              createEl('input', {
-                className: 'mh-input',
-                type: 'number',
-                min: 0,
-                step: 1,
-                value: draft.cooldownSeconds,
-                disabled: busy,
-                onChange: (event) => setDraft({ ...draft, cooldownSeconds: Number(event.target.value) }),
-              }),
-            ),
-            createEl(
-              'div',
-              { className: 'mh-actions' },
-              createEl('button', { type: 'submit', className: 'mh-btn mh-btn-primary', disabled: busy }, t('handoffSave')),
-              createEl(
-                'button',
-                {
-                  type: 'button',
-                  className: 'mh-btn',
-                  disabled: busy,
-                  onClick: () => save({ enabled: null, thresholdRatio: null, thresholdTokens: null, cooldownMs: null }),
-                },
-                t('handoffReset'),
-              ),
-              notice !== '' ? createEl('span', { className: 'mh-notice', role: 'status' }, notice) : null,
-            ),
-          )
+      }, [hub])
 
       const currentDoc = docs && docs.current
         ? createEl('pre', { className: 'mh-doc' }, docs.current)
@@ -9704,7 +9641,8 @@ window.__ModuleLoader__.load({
           { className: 'mh-card' },
           createEl('h2', null, t('handoffTitle')),
           createEl('p', { className: 'mh-muted' }, t('handoffDesc')),
-          form,
+          // v2.1.0：交接设置与其它运行时可调项共用同一个 HubPrefsPanel（只提交改动的字段，逐字段可恢复）。
+          createEl(HubPrefsPanel, { t, keys: PREF_GROUPS.handoff }),
           createEl('h2', { className: 'mh-section-gap' }, t('handoffCurrent')),
           currentDoc,
           createEl('h2', { className: 'mh-section-gap' }, t('handoffHistory')),
@@ -10342,18 +10280,58 @@ window.__ModuleLoader__.load({
         'memoryBodyChars', 'memoryDescriptionChars', 'memoryTitleChars', 'memoryKeywordCount', 'memoryKeywordChars',
         'snapshotLimit',
       ],
+      handoff: ['handoffEnabled', 'handoffThresholdRatio', 'handoffThresholdTokens', 'handoffCooldownMs'],
       sessions: ['cleanupDays', 'sessionListLimit'],
       vault: ['backupEnabled', 'backupKeep', 'backupHourlyHours', 'backupDailyDays', 'backupIntervalMinutes'],
       general: ['recallReportLimit', 'recallEnabled', 'recallOnTurnEnd', 'recallInjectReminder', 'recallDedupe'],
     }
     const PREF_ORDER = Object.values(PREF_GROUPS).flat()
 
+    function prefsEqual(a, b) {
+      if (Array.isArray(a) || Array.isArray(b)) {
+        return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index])
+      }
+      return a === b
+    }
+
     function HubPrefsPanel({ t, keys = PREF_ORDER, intro = '' }) {
       const fieldKeys = Array.isArray(keys) ? keys : PREF_ORDER
       const [fields, setFields] = React.useState(null)
       const [draft, setDraft] = React.useState(null)
+      const [baseline, setBaseline] = React.useState(null)
+      const [sources, setSources] = React.useState({})
+      const [defaults, setDefaults] = React.useState({})
+      const [overrides, setOverrides] = React.useState({})
       const [notice, setNotice] = React.useState('')
       const [busy, setBusy] = React.useState(false)
+
+      const applySnapshot = (data, options = {}) => {
+        const onlyKeys = Array.isArray(options.onlyKeys) ? options.onlyKeys : null
+        if (options.clearNotice) setNotice('')
+        if (data.fields) setFields(data.fields)
+        setDefaults(data.defaults || {})
+        setSources(data.sources || {})
+        setOverrides(data.overrides || {})
+        setBaseline((prev) => {
+          const next = prev ? { ...prev } : {}
+          const values = data.values || {}
+          if (onlyKeys) {
+            for (const key of onlyKeys) if (Object.prototype.hasOwnProperty.call(values, key)) next[key] = values[key]
+          } else {
+            for (const key of Object.keys(values)) next[key] = values[key]
+          }
+          return next
+        })
+        setDraft((prev) => {
+          const values = data.values || {}
+          if (onlyKeys && prev) {
+            const next = { ...prev }
+            for (const key of onlyKeys) if (Object.prototype.hasOwnProperty.call(values, key)) next[key] = values[key]
+            return next
+          }
+          return { ...values }
+        })
+      }
 
       React.useEffect(() => {
         let cancelled = false
@@ -10364,7 +10342,12 @@ window.__ModuleLoader__.load({
             const data = await res.json()
             if (cancelled || data.ok !== true) return
             setFields(data.fields || null)
-            setDraft(data.values ? { ...data.values } : null)
+            setDefaults(data.defaults || {})
+            setSources(data.sources || {})
+            setOverrides(data.overrides || {})
+            const values = data.values ? { ...data.values } : {}
+            setBaseline(values)
+            setDraft({ ...values })
           } catch {
             if (!cancelled) setNotice(t('prefsLoadFailed'))
           }
@@ -10373,8 +10356,8 @@ window.__ModuleLoader__.load({
         return () => { cancelled = true }
       }, [t])
 
-      const save = async (patch) => {
-        if (busy) return
+      const post = async (patch) => {
+        if (busy) return null
         setBusy(true)
         setNotice('')
         try {
@@ -10386,16 +10369,58 @@ window.__ModuleLoader__.load({
           })
           const data = await res.json()
           if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status))
-          setDraft({ ...data.values })
-          setNotice(t('prefsSaved'))
+          return data
         } catch (error) {
           setNotice(t('prefsSaveFailed') + '：' + (error && error.message ? error.message : String(error)))
+          return null
         } finally {
           setBusy(false)
         }
       }
 
-      if (fields === null || draft === null) {
+      // 只提交与载入基线不同、且属于本面板的字段；其他面板的字段绝不连带写入。
+      const saveDraft = async () => {
+        if (draft === null || baseline === null) return
+        const patch = {}
+        for (const key of fieldKeys) {
+          if (!Object.prototype.hasOwnProperty.call(draft, key) || !Object.prototype.hasOwnProperty.call(baseline, key)) continue
+          if (!prefsEqual(draft[key], baseline[key])) patch[key] = draft[key]
+        }
+        if (Object.keys(patch).length === 0) {
+          setNotice(t('prefsNoChanges'))
+          return
+        }
+        const data = await post(patch)
+        if (data === null) return
+        applySnapshot(data)
+        setNotice(t('prefsSaved'))
+      }
+
+      // 逐字段恢复默认：立即只对这一个 key 发 null；保留本面板其他未保存改动。
+      const resetField = async (key) => {
+        const data = await post({ [key]: null })
+        if (data === null) return
+        applySnapshot(data, { onlyKeys: [key] })
+        setNotice(t('prefsSaved'))
+      }
+
+      // 恢复本组：只把本面板里当前有覆盖的 key 置 null，不碰其他分组的覆盖值。
+      const resetGroup = async () => {
+        const patch = {}
+        for (const key of fieldKeys) {
+          if (Object.prototype.hasOwnProperty.call(overrides, key)) patch[key] = null
+        }
+        if (Object.keys(patch).length === 0) {
+          setNotice(t('prefsNoChanges'))
+          return
+        }
+        const data = await post(patch)
+        if (data === null) return
+        applySnapshot(data, { onlyKeys: fieldKeys })
+        setNotice(t('prefsSaved'))
+      }
+
+      if (fields === null || draft === null || baseline === null) {
         return createEl('p', { className: 'mh-muted' }, notice !== '' ? notice : t('prefsLoading'))
       }
 
@@ -10426,13 +10451,42 @@ window.__ModuleLoader__.load({
         backupHourlyHours: t('prefsBackupHourlyHours'),
         backupDailyDays: t('prefsBackupDailyDays'),
         backupIntervalMinutes: t('prefsBackupIntervalMinutes'),
+        handoffEnabled: t('prefsHandoffEnabled'),
+        handoffThresholdRatio: t('prefsHandoffRatio'),
+        handoffThresholdTokens: t('prefsHandoffTokens'),
+        handoffCooldownMs: t('prefsHandoffCooldown'),
       }[key] || key)
+
+      const sourceMeta = (key) => {
+        const source = sources[key] || 'default'
+        const sourceLabel = source === 'override' ? t('prefsSourceOverride') : source === 'profile' ? t('prefsSourceProfile') : t('prefsSourceDefault')
+        return createEl(
+          'span',
+          { className: 'mh-field-meta' },
+          createEl('span', { className: 'mh-badge mh-badge-' + source }, sourceLabel),
+          source === 'override'
+            ? createEl('button', {
+                type: 'button',
+                className: 'mh-btn mh-btn-small',
+                disabled: busy,
+                onClick: () => { void resetField(key) },
+              }, t('prefsResetField'))
+            : null,
+        )
+      }
+
+      const fieldHead = (key) => createEl(
+        'span',
+        { className: 'mh-field-head' },
+        createEl('span', { className: 'mh-field-label' }, labelFor(key) + (fields[key] && fields[key].kind === 'array' ? '（每行一个）' : '')),
+        sourceMeta(key),
+      )
 
       return createEl(
         'form',
         {
           className: 'mh-form',
-          onSubmit: (event) => { event.preventDefault(); save({ ...draft }) },
+          onSubmit: (event) => { event.preventDefault(); void saveDraft() },
         },
         intro !== '' ? createEl('p', { className: 'mh-muted' }, intro) : null,
         fieldKeys.map((key) => {
@@ -10440,22 +10494,27 @@ window.__ModuleLoader__.load({
           if (!spec) return null
           if (spec.kind === 'boolean') {
             return createEl(
-              'label',
-              { key, className: 'mh-check' },
-              createEl('input', {
-                type: 'checkbox',
-                checked: draft[key] === true,
-                disabled: busy,
-                onChange: (event) => setDraft({ ...draft, [key]: event.target.checked }),
-              }),
-              createEl('span', null, labelFor(key)),
+              'div',
+              { key, className: 'mh-field-row' },
+              createEl(
+                'label',
+                { className: 'mh-check' },
+                createEl('input', {
+                  type: 'checkbox',
+                  checked: draft[key] === true,
+                  disabled: busy,
+                  onChange: (event) => setDraft({ ...draft, [key]: event.target.checked }),
+                }),
+                createEl('span', null, labelFor(key)),
+              ),
+              sourceMeta(key),
             )
           }
           if (spec.kind === 'array') {
             return createEl(
               'label',
               { key, className: 'mh-field' },
-              createEl('span', { className: 'mh-field-label' }, labelFor(key) + '（每行一个）'),
+              fieldHead(key),
               createEl('textarea', {
                 className: 'mh-textarea',
                 style: { minHeight: '90px' },
@@ -10471,7 +10530,7 @@ window.__ModuleLoader__.load({
           return createEl(
             'label',
             { key, className: 'mh-field' },
-            createEl('span', { className: 'mh-field-label' }, labelFor(key)),
+            fieldHead(key),
             createEl('input', {
               className: 'mh-input',
               type: 'number',
@@ -10480,7 +10539,7 @@ window.__ModuleLoader__.load({
               step: spec.step || 1,
               value: draft[key],
               disabled: busy,
-              onChange: (event) => setDraft({ ...draft, [key]: Number(event.target.value) }),
+              onChange: (event) => setDraft({ ...draft, [key]: spec.kind === 'number' ? Number(event.target.value) : Number(event.target.value) }),
             }),
           )
         }),
@@ -10494,10 +10553,112 @@ window.__ModuleLoader__.load({
               type: 'button',
               className: 'mh-btn',
               disabled: busy,
-              onClick: () => save(Object.fromEntries(fieldKeys.map((key) => [key, null]))),
+              onClick: () => { void resetGroup() },
             },
             t('prefsReset'),
           ),
+          notice !== '' ? createEl('span', { className: 'mh-notice', role: 'status' }, notice) : null,
+        ),
+      )
+    }
+
+    function StatusCard({ t }) {
+      const [status, setStatus] = React.useState(null)
+      const [notice, setNotice] = React.useState('')
+      const [busy, setBusy] = React.useState(false)
+
+      const load = async () => {
+        setBusy(true)
+        setNotice('')
+        try {
+          const res = await fetch('/api/memory-hub/status', { credentials: 'same-origin', cache: 'no-store' })
+          if (!res.ok) throw new Error('HTTP ' + res.status)
+          const data = await res.json()
+          if (data && data.ok === true) setStatus(data)
+          else setNotice(t('statusLoadFailed'))
+        } catch {
+          setNotice(t('statusLoadFailed'))
+        } finally {
+          setBusy(false)
+        }
+      }
+      React.useEffect(() => { void load() }, [])
+
+      const fmt = (ms) => { try { return new Date(ms).toLocaleString() } catch { return String(ms) } }
+      const yesNo = (value) => value === true ? t('statusYes') : t('statusNo')
+      const row = (label, value, rowKey) => createEl(
+        'div',
+        { key: rowKey || label, className: 'mh-status-row' },
+        createEl('span', { className: 'mh-status-label' }, label),
+        createEl('span', null, value),
+      )
+
+      if (status === null) {
+        return createEl(
+          'div',
+          null,
+          createEl('p', { className: 'mh-muted' }, notice !== '' ? notice : t('statusLoading')),
+          createEl('button', { type: 'button', className: 'mh-btn', disabled: busy, onClick: () => { void load() } }, t('statusRefresh')),
+        )
+      }
+
+      const modules = status.modules || {}
+      const loaded = Object.values(modules).filter((m) => m && m.loaded).length
+      const total = Object.keys(modules).length
+      const settings = status.settings || {}
+      const src = settings.sources || {}
+      const handoff = status.handoff || {}
+      const recall = status.recall || {}
+      const maint = status.maintenance || {}
+      const activity = status.activity || {}
+      const lines = []
+      if (activity.handoff) {
+        const ratio = activity.handoff.ratio === null || activity.handoff.ratio === undefined ? '' : ' · ' + Math.round(Number(activity.handoff.ratio) * 100) + '%'
+        lines.push(row(t('statusLastHandoff'), fmt(activity.handoff.at) + ' · ' + String(activity.handoff.sessionId || '') + ratio, 'handoff'))
+      }
+      if (activity.recall) {
+        lines.push(row(t('statusLastRecall'), t('statusLastRecallValue')
+          .replace('{time}', fmt(activity.recall.at))
+          .replace('{reason}', String(activity.recall.reason || ''))
+          .replace('{missing}', String(activity.recall.missing ?? '—'))
+          .replace('{fresh}', String(activity.recall.fresh ?? '—'))
+          .replace('{injected}', yesNo(activity.recall.injected)), 'recall'))
+      }
+      if (maint.lastRun) {
+        lines.push(row(t('statusLastConsolidation'), t('statusLastConsolidationValue')
+          .replace('{time}', fmt(maint.lastRun.at))
+          .replace('{trigger}', String(maint.lastRun.trigger || ''))
+          .replace('{outcome}', String(maint.lastRun.outcome || ''))
+          .replace('{candidates}', String(maint.lastRun.candidates ?? '—'))
+          .replace('{written}', String(maint.lastRun.written ?? '—')), 'consolidation'))
+      }
+
+      return createEl(
+        'div',
+        null,
+        createEl('p', { className: 'mh-muted' }, t('statusIntro')),
+        row(t('statusVersion'), String(status.version || '—')),
+        row(t('statusModules'), loaded + '/' + total + ' · ' + Object.entries(modules).map(([k, m]) => k + (m && m.loaded ? '✓' : '✗')).join(' ')),
+        row(t('statusSettings'), t('statusSettingsValue')
+          .replace('{o}', String(src.override ?? 0))
+          .replace('{p}', String(src.profile ?? 0))
+          .replace('{d}', String(src.default ?? 0))
+          .replace('{total}', String(settings.total ?? 0))),
+        row(t('statusHandoff'), t('statusExtraLlm').replace('{n}', String(handoff.beforeHandoffExtraLlmCalls ?? 0))),
+        row(t('statusRecall'), t('statusRecallValue')
+          .replace('{enabled}', yesNo(recall.enabled))
+          .replace('{turnEnd}', yesNo(recall.onTurnEnd))
+          .replace('{beforeHandoff}', yesNo(recall.beforeHandoff))),
+        row(t('statusMaintenance'), t('statusMaintenanceValue')
+          .replace('{mode}', String(maint.mode || ''))
+          .replace('{enabled}', maint.enabled ? t('statusMaintenanceOn') : t('statusMaintenanceOff'))
+          .replace('{maxMemories}', String(maint.maxMemories ?? '—'))
+          .replace('{maxTokens}', String(maint.maxTokens ?? '—'))),
+        lines.length === 0 ? createEl('p', { className: 'mh-muted' }, t('statusNone')) : createEl('div', null, lines),
+        createEl(
+          'div',
+          { className: 'mh-actions' },
+          createEl('button', { type: 'button', className: 'mh-btn', disabled: busy, onClick: () => { void load() } }, t('statusRefresh')),
           notice !== '' ? createEl('span', { className: 'mh-notice', role: 'status' }, notice) : null,
         ),
       )
@@ -10703,6 +10864,12 @@ window.__ModuleLoader__.load({
           createEl('h2', null, t('instructionsTitle')),
           createEl('p', { className: 'mh-muted' }, t('instructionsDesc')),
           createEl(InstructionsEditor, { t, hub }),
+        ),
+        createEl(
+          'section',
+          { className: 'mh-card mh-card-gap' },
+          createEl('h2', null, t('statusTitle')),
+          createEl(StatusCard, { t }),
         ),
       )
     }

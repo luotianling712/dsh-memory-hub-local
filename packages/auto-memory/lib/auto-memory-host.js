@@ -1,12 +1,12 @@
 import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 import z from "@deepseek-ai/schemastery";
+import { defineTool } from "@deepseek-ai/dsh-tools";
 import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
 import { lstatSync, mkdirSync, promises, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { parse, stringify } from "yaml";
 import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import { AUTO_MEMORY_SETTING_KEYS, HUB_SETTING_FIELDS } from "dsh-memory-hub-core/hub-settings";
-import { defineTool } from "@deepseek-ai/dsh-tools";
 import { BlockAssembler, createUserMessage } from "@deepseek-ai/dsh-llm";
 import { recordRecallWrite } from "dsh-memory-hub-core/recall-usage";
 import { execFile } from "node:child_process";
@@ -2558,7 +2558,7 @@ function registerConsolidation(ctx, store, options, recordResult, sessionMode) {
 			captures.set(session.id, cap);
 		}
 	});
-	const runForAgent = (agent) => {
+	const runForAgent = (agent, trigger = "disposed") => {
 		const cap = captures.get(agent.session.id);
 		if (cap === void 0) return;
 		const mode = sessionMode?.(agent.session) ?? "default";
@@ -2758,15 +2758,22 @@ function registerConsolidation(ctx, store, options, recordResult, sessionMode) {
 						sessionId: agent.session.id,
 						outcome,
 						candidates: candidateCount,
-						written
+						written,
+						trigger
 					});
 				} catch {}
 			}
+			return {
+				outcome,
+				candidates: candidateCount,
+				written
+			};
 		})();
 		active.add(task);
 		task.finally(() => {
 			active.delete(task);
 		});
+		return task;
 	};
 	ctx.on("agent/disposed", ({ agent }) => {
 		runForAgent(agent);
@@ -2792,9 +2799,7 @@ function registerConsolidation(ctx, store, options, recordResult, sessionMode) {
 		cleanup: (sessionId) => {
 			captures.delete(sessionId);
 		},
-		consolidateNow: (agent) => {
-			runForAgent(agent);
-		}
+		consolidateNow: (agent, trigger = "manual") => runForAgent(agent, trigger)
 	};
 }
 // src/source-context.ts
@@ -4146,7 +4151,8 @@ async function readAuditLog(rootDir) {
 					sessionId: run.sessionId,
 					outcome: run.outcome,
 					candidates: run.candidates,
-					written: run.written
+					written: run.written,
+					...run.trigger === "manual" || run.trigger === "disposed" ? { trigger: run.trigger } : {}
 				});
 				continue;
 			}
@@ -5671,13 +5677,15 @@ function registerMemoryApi(ctx, store, rootDir, config, sessionModes, worktrees)
 		methods: ["GET"],
 		requestBody: "buffered",
 		fetch: async () => {
-			const values = requireHubSettings().values();
+			const hub = requireHubSettings();
+			const values = hub.values();
 			const overrides = memorySettingsOverrides();
+			const allSources = typeof hub.sources === "function" ? hub.sources() : {};
 			const effective = {};
 			const sources = {};
 			for (const field of AUTO_MEMORY_SETTING_KEYS) {
 				effective[field] = values[field];
-				sources[field] = Object.prototype.hasOwnProperty.call(overrides, field) ? "override" : "default";
+				sources[field] = allSources[field] ?? (Object.prototype.hasOwnProperty.call(overrides, field) ? "override" : "default");
 			}
 			return json({
 				effective,
@@ -6218,12 +6226,33 @@ function apply(ctx, config) {
 		if (event.type === "turn/start" || event.type === "user/message" || event.type === "request/header") modes.markStarted(session);
 	});
 	const consolidation = registerConsolidation(ctx, store, live, (run) => appendAudit(rootDir, run), sessionMode);
-	if (typeof config.onBeforeHandoff === "function") ctx.effect(() => config.onBeforeHandoff((session) => {
-		try {
-			const agent = ctx.get("agents")?.get(session.id);
-			if (agent !== void 0 && agent.options !== void 0) consolidation.consolidateNow(agent);
-		} catch {}
-	}), "dsh-auto-memory before-handoff consolidation");
+	ctx.tools.register(defineTool({
+		name: "memory_consolidate",
+		description: "手动整理记忆：把当前会话中尚未整理的对话提炼成少量长期记忆并写入记忆库。只在用户明确要求「整理记忆 / 手动整理」时调用；它会额外发起一次 LLM 请求（消耗 token），并要求记忆中枢设置里的「允许手动整理记忆」已开启（默认关）。",
+		parameters: {},
+		output: {
+			schema: { type: "string" },
+			render: (_args, value) => [{
+				type: "text",
+				text: value
+			}]
+		},
+		async execute(_args, exec) {
+			const agent = exec?.agent;
+			if (!agent?.session?.id) return "无法取得当前会话，未执行记忆整理。";
+			if (live.autoSummarize !== true) return "记忆整理当前未开启（默认关）。请先在记忆中枢设置 → 记忆里打开「允许手动整理记忆」，再明确要求整理。";
+			const result = await consolidation.consolidateNow(agent, "manual");
+			if (result === void 0) return "当前会话没有可整理的对话缓冲（可能刚加载插件、会话记忆模式为 off，或是子代理会话）。请在本会话正常对话几轮后再试。";
+			if (result.outcome === "completed") return `记忆整理已完成：检查 ${result.candidates} 条候选，写入 ${result.written} 条（单次最多写入 ${live.autoSummarizeMaxMemories} 条，模型输出上限 ${live.autoSummarizeMaxTokens} token）。`;
+			return `记忆整理未写入新记忆：${result.outcome}（检查 ${result.candidates} 条候选）。`;
+		},
+		presentCall: () => ({
+			card: "generic",
+			title: "Memory consolidate (manual)",
+			kind: "other",
+			rawInput: {}
+		})
+	}));
 	ctx.inject(["connection"], (fiberCtx) => {
 		registerMemoryApi(fiberCtx, store, rootDir, live, modes, worktrees);
 	});

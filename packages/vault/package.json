@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-hub-vault",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "private": true,
   "description": "SHA-256 verified snapshots of memory, notes and the global AGENTS.md: automatic/manual backups, verification, tiered restore and worker-thread snapshots; rebuildable caches and plaintext credentials are excluded by default.",
   "type": "module",
@@ -27,7 +27,7 @@
     }
   },
   "dependencies": {
-    "dsh-memory-hub-core": "2.0.2"
+    "dsh-memory-hub-core": "2.1.0"
   },
   "bundleDependencies": [
     "dsh-memory-hub-core"

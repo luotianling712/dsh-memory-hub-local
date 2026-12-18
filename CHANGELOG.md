@@ -3,6 +3,29 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.1.0 — 2026-12-18
+
+**一般版本更新**：按架构复盘（工作区 `logs/arch-review-20261218/ARCH-REVIEW-v2.md`）实施 P0-1 / P0-2 / P0-3，并补只读运行状态诊断。核心不重写；数据格式有一次性自动迁移（先备份）。
+
+- **P0-1 设置只存改动，单源语义恢复**：
+  - 后端 `GET /api/memory-hub/settings` 新增 `overrides` / `defaults` / `sources`（每项 `override` / `profile` / `default`）并继续返回 `fields`；`POST { patch }` 只写 patch 里出现的 key（后端语义未变，改的是前端与迁移）。
+  - 前端 `HubPrefsPanel` 改为保留载入基线，保存时只提交本面板中与基线不同的字段；每个字段显示来源徽标，「已覆盖」字段可单独「恢复默认」（立即只对该 key 发 `null`，保留本面板其他未保存改动）；「恢复默认」组按钮只重置本组中当前有覆盖的 key；无改动不提交。
+  - 修复本机 `hub-settings.json` 26/26 全量覆盖：新迁移把等于旧默认基线的项视为整表保存冻结残留而删除，真正自定义的 `backupHourlyHours: 6`、`backupDailyDays: 3` 保留为覆盖；`autoSummarize` 旧 true 不迁移（见 P0-2）。原文件备份为 `hub-settings.json.pre-2.1.0.bak`，迁移报告 `hub-settings.migrations.json`，固定迁移 id 防重跑。
+- **P0-2 交接时点不再三路并发写记忆，整理改为显式手动**：
+  - 撤出 auto-memory 的 `onBeforeHandoff` / `before-handoff` 自动整理调用：交接时点只保留 `recall-check` 的可观测自检提醒（提醒模型自己用 `memory_write` / `note_write` 补记）+ `[自动交接]` 提醒，不再额外发一次后台 LLM（`handoff.beforeHandoffExtraLlmCalls` 固定 0）。
+  - `autoSummarize` 语义改为「允许手动整理记忆」，**默认 false**；新增工具 `memory_consolidate`：仅在用户明确要求时调用，开关未开直接拒绝且不花 token；一次整理仍受 `autoSummarizeMaxMemories` / `autoSummarizeMaxTokens`、记忆模式 `off`、子代理过滤约束；审计记录新增 `trigger: manual`（旧 `agent/disposed` 兜底保留但同样受开关约束，capture 取走不重复）。
+  - README / UI 文案同步说明「手动整理」；真机不再有交接前的第二次生成。
+- **P0-3 运行时配置源统一进 `hub-settings.json`**：
+  - 新增交接字段 `handoffEnabled`（默认 `true`）、`handoffThresholdRatio`（默认 `0.5`，0.01–1）、`handoffThresholdTokens`（默认 `0`）、`handoffCooldownMs`（默认 `600000`）；schema 现为 30 项。`auto-handoff` 实时从共享设置读值，不再读写 `handoff.json`；`/api/memory-hub/handoff` 保留旧字段名的 config API 做映射并返回 `sources` / `overrides`。
+  - root `Config` 只保留锚点与 `modules.*` 等（路径、`backup.dir/userDataDir/full`、`modules`）；旧运行时可调项仍以可选无默认字段接收，**仅用于首次启动迁移**：与内置默认不同的显式值迁成 hub 覆盖；旧 `handoff.json` 中实际生效且不等于旧默认基线的值迁入 `handoff*`（先备份 `.pre-2.1.0.bak`，再改名 `.migrated`）；本机 `handoffThresholdRatio: 0.5` 因此成为显式可见覆盖，旧 profile `0.3` 不再被静默吞掉而是显式呈现。
+  - 独立子包的旧可调 Config 字段改为可选兼容输入，未给出时跟随内置默认；不再把 profile 默认混入整包面板。
+  - 「交接」标签的设置区改用同一 `HubPrefsPanel`（`PREF_GROUPS.handoff`），与统一设置共享来源/逐字段恢复。
+- **热升级保护（真机升级发现并修复）**：`plugin_manager` 在同一 DSH 进程内替换整包后，进程级 `runtime` 注册表里仍可能留着 v2.0.2 的旧版 hub-settings 句柄（没有 `snapshot/sources/reload`、默认值仍是旧的 26 项）。新 `acquireHubRuntime` 检测旧句柄并用新 core 重建句柄（保留磁盘覆盖值、清掉旧 contributor 默认值、标记 `upgradedLegacyHandle`）。没有这层保护时真机 `/api/memory-hub/settings` 与 `/status` 返回 500、`autoSummarize` 回读为旧默认 true；修复后热升级无需重启进程，HTTP 与 UI 实测通过。回归测试见 `test/settings-unification.test.js`。
+- **只读状态诊断（P1 起步）**：新增 `GET /api/memory-hub/status`：插件版本、8 个模块 `{enabled, loaded, error?}`、设置来源统计、迁移记录摘要、最近交接/自检活动、整理模式/开关/最近一次审计；不写盘、不发起 LLM。设置页底部新增「运行状态（诊断）」卡片（可刷新）。`runtime.activity` 记录交接/自检最近一次活动。
+- **真机验证**：升级安装 `applied` 后，用短时 `dsh-auth` cookie 只读验证 `GET /api/memory-hub/settings` 200（fields/values 30、overrides 3 项、sources override 3 / default 27、`autoSummarize=false`、`handoffThresholdRatio=0.5` 为显式覆盖）；`GET /api/memory-hub/status` 200，8/8 模块 `loaded`，`settings.total=30`，`maintenance.mode=manual-only`，无活动记录时 `activity={}`；`GET /api/auto-memory/config.get` 8 个共享字段与 settings 一致（sources 全 default）；`GET /api/memory-hub/handoff` config 为统一值且 `sources.thresholdRatio=override`；vault（10 份快照）与 sessions 保持 200。做了一次可回滚的写验证：`POST /api/memory-hub/settings {patch:{sessionListLimit:9}}` → 200、磁盘只新增 `sessionListLimit`（原有 3 个覆盖不变）、`sources.sessionListLimit=override`；`patch:{sessionListLimit:null}` → 200、恢复默认 8、磁盘回到 3 个覆盖（JSON key 顺序按 schema 规范化，值不变）。无头 Chrome UI 冒烟：登录后打开记忆中枢 → 设置页实际渲染「运行状态（诊断）」卡片（版本 2.1.0、8/8 已挂载、覆盖 3/profile 0/内置 27）、来源徽标「内置默认」「已覆盖」与「恢复默认」按钮；交接页实际渲染 4 个交接字段与来源徽标（thresholdRatio 显示已覆盖 + 恢复默认）、当前/历史交接单；控制台 0 错误。截图与摘要见工作区 `logs/upgrade-fix-20261217/ui-v2.1.0/`。
+- **测试**：自有 `node --test "test/*.test.js"` **119/119**（新增 `test/settings-unification.test.js`，含热升级旧句柄回归；改写自动交接/运行时设置中受影响的断言为 v2.1.0 语义）；`check-vendor-patches` 全过；本次改动相关的 vendor `consolidate.spec.ts` / `audit.spec.ts` 通过；vendor 上游 vitest 整体 258/280，另有 22 条失败集中在依赖旧设置桩/已拆出模块的用例（见开发日志）。
+- **不做 / 暂缓**：不改变核心存储；不推倒重写；不默认关闭模块；前端拆包/按需懒加载留待后续版本（本轮先把设置与触发的正确性做扎实）。
+
 ## 2.0.2 — 2026-12-18
 
 **极小更新**：继续排查「看起来有、实际触发不了 / 说明不一致」的问题，修复两处。

@@ -344,13 +344,15 @@ export function registerMemoryApi(
   connection.fetch.register({
     path: `${BASE}/config.get`, methods: ['GET'], requestBody: 'buffered',
     fetch: async () => {
-      const values = requireHubSettings().values()
+      const hub = requireHubSettings() as { values: () => Record<string, unknown>, sources?: () => Record<string, string> }
+      const values = hub.values()
       const overrides = memorySettingsOverrides()
+      const allSources = typeof hub.sources === "function" ? hub.sources() : {}
       const effective: Record<string, unknown> = {}
       const sources: Record<string, string> = {}
       for (const field of AUTO_MEMORY_SETTING_KEYS) {
         effective[field] = values[field]
-        sources[field] = Object.prototype.hasOwnProperty.call(overrides, field) ? 'override' : 'default'
+        sources[field] = allSources[field] ?? (Object.prototype.hasOwnProperty.call(overrides, field) ? "override" : "default")
       }
       return json({ effective, overrides, sources })
     },

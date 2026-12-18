@@ -186,10 +186,14 @@ test('handoff 设置可通过路由读取、修改、重置并立即生效', asy
   assert.equal(saved.body.ok, true)
   assert.equal(saved.body.config.thresholdRatio, 0.3)
   assert.equal(saved.body.config.thresholdTokens, 70000)
-  const persisted = JSON.parse(readFileSync(join(h.memory, 'handoff.json'), 'utf8'))
-  assert.equal(persisted.thresholdRatio, 0.3)
-
-  assert.equal(persisted.enabled, true)
+  // v2.1.0：交接设置写入统一的 hub-settings.json（handoff* 字段），不再写 handoff.json。
+  const persisted = JSON.parse(readFileSync(join(h.memory, 'hub-settings.json'), 'utf8'))
+  assert.equal(persisted.handoffThresholdRatio, 0.3)
+  assert.equal(persisted.handoffThresholdTokens, 70000)
+  assert.equal(persisted.handoffCooldownMs, 1000)
+  assert.equal(persisted.handoffEnabled, true)
+  assert.equal(existsSync(join(h.memory, 'handoff.json')), false, '新版本不再创建 handoff.json 旁车')
+  assert.equal(saved.body.sources.thresholdRatio, 'override')
 
   const reset = callRoute(route, {
     method: 'POST',
@@ -200,7 +204,9 @@ test('handoff 设置可通过路由读取、修改、重置并立即生效', asy
   assert.equal(reset.status, 200)
   assert.equal(reset.body.config.thresholdRatio, 0.5)
   assert.equal(reset.body.config.thresholdTokens, 0)
-  assert.equal(reset.body.config.cooldownMs, 0)
+  // v2.1.0：旧 profile 的显式 cooldownMs=0 已迁为覆盖值；null 恢复的是内置默认 600000。
+  assert.equal(reset.body.config.cooldownMs, 600000)
+  assert.equal(reset.body.sources.cooldownMs, 'default')
 
   const bad = callRoute(route, {
     method: 'POST',

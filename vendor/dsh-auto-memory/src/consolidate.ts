@@ -402,8 +402,14 @@ export interface ConsolidationHandle {
   flush: () => Promise<void>
   /** 会话清理钩子(注入侧同会话清冻结词集时一并调)。 */
   cleanup: (sessionId: string) => void
-  /** v2.0.2：在宿主即将归档当前会话（自动交接前）主动固化一次；仍受 autoSummarize 开关约束。 */
-  consolidateNow: (agent: any) => void
+  /** v2.1.0：显式手动触发一次整理（memory_consolidate）；仍受 autoSummarize 开关约束。 */
+  consolidateNow: (agent: any, trigger?: 'manual' | 'disposed') => Promise<ConsolidationResult | undefined> | undefined
+}
+
+export interface ConsolidationResult {
+  outcome: ConsolidationRun['outcome']
+  candidates: number
+  written: number
 }
 
 export function registerConsolidation(ctx: Context, store: MemoryStore, options: ConsolidationOptions,
@@ -446,7 +452,7 @@ export function registerConsolidation(ctx: Context, store: MemoryStore, options:
     }
   })
 
-  const runForAgent = (agent: any): void => {
+  const runForAgent = (agent: any, trigger: 'manual' | 'disposed' = 'disposed'): Promise<ConsolidationResult | undefined> | undefined => {
     const cap = captures.get(agent.session.id)
     if (cap === undefined) return
     const mode = sessionMode?.(agent.session) ?? 'default'
@@ -476,7 +482,7 @@ export function registerConsolidation(ctx: Context, store: MemoryStore, options:
     const cwd = cap.cwd ?? agent.session.header.cwd
     if (cwd === undefined) return
 
-    const task = (async (): Promise<void> => {
+    const task = (async (): Promise<ConsolidationResult> => {
       let outcome: ConsolidationRun['outcome'] = 'failed'
       let written = 0
       let candidateCount = 0
@@ -686,14 +692,17 @@ export function registerConsolidation(ctx: Context, store: MemoryStore, options:
       } finally {
         try {
           await recordResult?.({ kind: 'consolidation', ts: Date.now(), cwd, sessionId: agent.session.id,
-            outcome, candidates: candidateCount, written })
+            outcome, candidates: candidateCount, written, trigger })
         } catch { /* 审计失败不能改变固化结果。 */ }
       }
+      return { outcome, candidates: candidateCount, written }
     })()
     active.add(task)
     void task.finally(() => { active.delete(task) })
+    return task
   }
-  // 原挂点：宿主销毁 agent 时兜底（桌面长驻会话里通常不会发生，v2.0.2 起由 before-handoff 主动触发）。
+  // 原挂点保留：显式开启 autoSummarize 的用户在宿主销毁 agent 时兜底。
+  // v2.1.0 起不再由 before-handoff 自动触发；交互式整理只能由 memory_consolidate 显式调用。
   ctx.on('agent/disposed', ({ agent }) => { runForAgent(agent) })
 
   // 会话离开 live store 时兜底清理缓冲(agent/disposed 未覆盖的关闭路径)
@@ -723,7 +732,7 @@ export function registerConsolidation(ctx: Context, store: MemoryStore, options:
     },
     flush: () => Promise.allSettled([...active]).then(() => undefined),
     cleanup: sessionId => { captures.delete(sessionId) },
-    consolidateNow: (agent: any) => { runForAgent(agent) },
+    consolidateNow: (agent: any, trigger: 'manual' | 'disposed' = 'manual') => runForAgent(agent, trigger),
   }
 }
 

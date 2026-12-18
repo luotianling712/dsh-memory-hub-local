@@ -44,7 +44,7 @@
 
 ## 兼容策略
 
-- **profile 配置不变**：根插件行仍是 `id: memory-hub` / `name: dsh-memory-hub-local`，旧的 `config.notes.rootDir`、`config.backup.*`、`config.handoff.*`、`config.recall.*`、`config.modules.*` 全部继续生效；不迁移 profile patch。
+- **profile 配置不变**：根插件行仍是 `id: memory-hub` / `name: dsh-memory-hub-local`，旧的 `config.notes.rootDir`、`config.backup.*`、`config.handoff.*`、`config.recall.*`、`config.modules.*` 全部继续生效；不迁移 profile patch。（v2.1.0 起改为：运行时可调项迁入 hub-settings，详见文末 v2.1.0 补丁；路径/模块仍生效）
 - **modules.* 开关不变**：整包 index.js 仍按 `config.modules.<key> !== false` 决定是否调用对应子包 `apply`；关闭的模块不加载实现、不注册工具/路由/监听；设置路由始终保留。
 - **旧 lib 路径不保留转发层**：仓库源码与测试改为引用 packages 下的新位置；第三方或用户脚本若直接 import 旧 `lib/*.js` 不在兼容承诺内（没有对外 API 文档承诺过这些内部路径）。
 - **client.js 不拆**：仍是根包的 `dsh.client`，仍由 `tools/build-client.mjs` 从 `vendor/` + `tools/client-hub-tail.js` 重建，界面仍是单一「记忆中枢」面板（REVIEW 明确把单面板列为要保留的优点）。代价是整包的界面代码仍在根包，子包目前只拆宿主（工具/路由/监听）；子包独立安装时没有设置页与该面板。
@@ -88,3 +88,14 @@
 - 整包 `index.js` 给 auto-memory 也传 `hubRuntime`；auto-memory 包装层嵌/独立两种路径都附加 `onBeforeHandoff`。独立安装时 auto-memory 与 auto-handoff 的 runtime 以记忆根为键，需配同一 `memoryDir`（都空即同默认根）。
 - 英文 UI 同步 2.0.1：`tools/client-hub-tail.js` 的 `prefsRecallEnabled` / `aboutLocalBody`（en）改成 `context compaction or before automatic handoff` / `pre-compaction and pre-handoff`；中文已在 2.0.1 更新。重建 client.js 519,121 B；auto-memory-host 253,349 B。
 - 测试：`test/stubs/dsh-llm` 的 `BlockAssembler` 补齐 `push`（text 块）、`blocks()`、`finish={kind:'stop'}`；`runtime-settings.test.js` 新增 v2.0.2 用例验证 before-handoff 触发 autoSummarize、审计 completed/written>=1、只跑一次。`check-vendor-patches.mjs` 新增 vendor index/consolidate 与 host 锚点。
+
+## v2.1.0 补丁：设置单源（P0-1）/ 配置源统一（P0-3）/ 手动整理（P0-2）
+
+- **core/hub-settings.js**：`HUB_SETTING_FIELDS` 增 `handoffEnabled` / `handoffThresholdRatio`（number, 0.01–1）/ `handoffThresholdTokens` / `handoffCooldownMs`（共 30 项）；`autoSummarize` 默认改 false。`createHubSettings` 新增 `snapshot()` / `sources()` / `defaults()` / `reload()`；`update` 只写 patch 的 key 并返回完整快照。来源：`override`（旁车文件）/ `profile`（contributor 默认，独立子包或兼容 API）/ `default`（内置默认）。`migrateHubSettings(file,{legacyDefaults,handoffFile})` 固定 id `v2.1.0-settings-source-unification` 幂等执行：清掉等于旧默认基线的 hub 覆盖（整表保存残留）、保留真正自定义值、把旧 handoff.json 与旧 profile 显式可调项并入 hub 覆盖；先备份 `hub-settings.json.pre-2.1.0.bak` / `handoff.json.pre-2.1.0.bak`，旧 handoff.json 改名 `.migrated`，报告写 `hub-settings.migrations.json`。
+- **core/runtime.js**：`acquireHubRuntime` 新增 `migration` 选项（每次调用幂等尝试，已迁移直接跳过；迁移成功且已有条目时 reload 句柄）；runtime 增内存级 `activity` 与 `recordHubRuntimeActivity(runtime, kind, detail)`（供 status 诊断，不写盘）。
+- **根 index.js**：`Config` 只保留锚点（memoryDir、notes.rootDir、旧 rootDir、recall.memoryDir/notesDir、backup.*、modules.*）；旧运行时可调项保留为**可选无默认**字段，只进 `legacyProfileRuntimeDefaults(config)` 交给迁移，运行时不再读它们。整包以 `defaults: {} + authoritativeDefaults: true` 创建共享运行时，因此面板默认为内置默认而非 profile。settings GET 返回 `values/overrides/defaults/sources/fields`；POST 返回更新后的四组；新增只读 `GET /api/memory-hub/status`（模块 enabled/loaded/error、设置来源统计与迁移摘要、activity、handoff/recall/maintenance 摘要与最近一次整理审计）；模块挂载状态逐项记录。
+- **子包封装**：auto-memory / recall-check / auto-handoff 的 package index 在整包路径直接传 `hubSettings + hubRuntime`，独立安装时用 core/runtime 并把自己的旧可调 Config（可选无默认）作为 defaults；auto-handoff host 不再读写 handoff.json，改读 hub settings 的 handoff* 字段；`/api/memory-hub/handoff` config API 保留旧字段名映射并返回 sources/overrides。
+- **vendor auto-memory**：撤掉 `before-handoff` 自动整理（index.ts 删除 `onBeforeHandoff`），新增 `memory_consolidate` 工具（需 autoSummarize=true，调用 `consolidation.consolidateNow(agent,'manual')` 并等待结果）；`runForAgent` 返回 `Promise<ConsolidationResult | undefined>`，审计 `ConsolidationRun` 增可选 `trigger: manual|disposed`；`memory-api config.get` 的 sources 改用 hub `sources()`。
+- **client.js**：HubPrefsPanel 基线 diff、来源徽标、逐字段恢复；交接页改用 HubPrefsPanel（PREF_GROUPS.handoff）；设置页底部新增 StatusCard（读取 /api/memory-hub/status）。
+- **热升级旧句柄（真机发现）**：`acquireHubRuntime` 发现注册表里的旧 v2.0.2 hub-settings 句柄（缺 `snapshot/sources/reload` 或缺少新字段读取能力）时，用新 core 重建句柄并清空旧 contributor 默认值、标记 `entry.upgradedLegacyHandle = true`；磁盘覆盖值保留。否则 DSH 在同进程热升级整包后新 `/settings`、`/status` 会 500，`autoSummarize` 回读旧默认 true、旧句柄里也没有 handoff* 字段。新增回归测试模拟旧句柄；真机 remove+install+applied 后在线只读与可回滚写验证通过。
+- **测试**：新增 `test/settings-unification.test.js`（core 迁移、幂等/备份、GET/POST只写改动key、单字段恢复、整包启动迁移、status）；既有 auto-handoff / runtime-settings 受影响断言改写为 v2.1.0（交接设置写 hub-settings、autoSummarize 默认关、before-handoff 不再调 LLM、手动整理工具、status）。`check-vendor-patches.mjs` 锚点同步。

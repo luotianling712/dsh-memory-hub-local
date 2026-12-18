@@ -8,7 +8,7 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import { createHubSettings, HUB_SETTINGS_FILENAME } from './hub-settings.js'
+import { createHubSettings, HUB_SETTINGS_FILENAME, migrateHubSettings } from './hub-settings.js'
 
 /** 进程级注册表的 Symbol（跨多份 core 副本也指向同一个 Map）。 */
 export const RUNTIME_REGISTRY_KEY = Symbol.for('dsh-memory-hub.runtime.v2')
@@ -91,6 +91,8 @@ function mergedContributorDefaults(contributors) {
  * @param {boolean} [options.authoritativeDefaults] true = 整包重载：清掉别的贡献者，整体替换默认基线
  * @param {string} [options.owner] 默认值贡献者 id（独立子包传自己的包名）
  * @param {string} [options.pluginVersion] 写入快照/状态用的插件版本
+ * @param {{legacyDefaults?: object, handoffFile?: string}} [options.migration]
+ *   v2.1.0：一次性设置源统一迁移（固定 id 幂等）；整包首次挂载时传入旧 profile 的显式运行时可调项。
  * @returns {{key:string,memoryRootDir:string,settings:object,notesRootDir:string,pluginVersion:string,contributors:Map}}
  */
 export function acquireHubRuntime(options = {}) {
@@ -98,9 +100,44 @@ export function acquireHubRuntime(options = {}) {
   const key = runtimeKeyFor(memoryRootDir)
   const registry = hubRuntimeRegistry()
   let entry = registry.get(key)
+  const hubFile = join(memoryRootDir, HUB_SETTINGS_FILENAME)
+  let migrated = false
+  if (options.migration && typeof options.migration === 'object') {
+    try {
+      const result = migrateHubSettings(hubFile, {
+        ...options.migration,
+        handoffFile: typeof options.migration.handoffFile === 'string'
+          ? options.migration.handoffFile
+          : join(memoryRootDir, 'handoff.json'),
+      })
+      migrated = result?.applied === true
+    } catch {}
+  }
   const incoming = options.defaults !== undefined && options.defaults !== null && typeof options.defaults === 'object'
     ? { ...options.defaults }
     : undefined
+  // v2.1.0 热升级保护：旧版插件实例可能把 v2.0.2 的 hub-settings 句柄留在进程级注册表里
+  // （只具备 values/overrides/update/configure，没有 snapshot/sources/reload）。
+  // 若继续复用这个旧句柄，新路由会 500、新交接字段读不到。发现旧句柄时用新模块重建句柄（磁盘覆盖值保留），
+  // 并清掉旧版按 contributor 注入的 profile 默认值（v2.1.0 起整包默认只来自内置 schema，旧 profile 已迁移）。
+  if (entry !== undefined) {
+    const handle = entry.settings
+    const outdated = handle === null || typeof handle !== 'object'
+      || typeof handle.values !== 'function' || typeof handle.snapshot !== 'function'
+      || typeof handle.sources !== 'function' || typeof handle.reload !== 'function'
+    if (outdated) {
+      entry.settings = createHubSettings(hubFile, {
+        legacyFile: join(memoryRootDir, 'settings.json'),
+        defaults: incoming,
+      })
+      entry.contributors = new Map()
+      if (incoming !== undefined) entry.contributors.set(String(options.owner ?? '_default'), incoming)
+      entry.upgradedLegacyHandle = true
+    }
+    if (!(entry.contributors instanceof Map)) entry.contributors = new Map()
+    if (!(entry.hooks instanceof Map)) entry.hooks = new Map()
+    if (entry.activity === null || typeof entry.activity !== 'object') entry.activity = {}
+  }
   if (entry === undefined) {
     entry = {
       key,
@@ -110,8 +147,9 @@ export function acquireHubRuntime(options = {}) {
       settings: null,
       notesRootDir: '',
       pluginVersion: '',
+      activity: {},
     }
-    entry.settings = createHubSettings(join(memoryRootDir, HUB_SETTINGS_FILENAME), {
+    entry.settings = createHubSettings(hubFile, {
       legacyFile: join(memoryRootDir, 'settings.json'),
       defaults: incoming,
     })
@@ -122,6 +160,8 @@ export function acquireHubRuntime(options = {}) {
     if (options.authoritativeDefaults === true) entry.contributors.clear()
     entry.contributors.set(owner, incoming)
     entry.settings.configure(mergedContributorDefaults(entry.contributors))
+  } else if (migrated && typeof entry.settings.reload === 'function') {
+    entry.settings.reload()
   }
   if (typeof options.notesDir === 'string' && options.notesDir.trim() !== '') {
     entry.notesRootDir = resolve(expandHome(options.notesDir.trim()))
@@ -176,6 +216,16 @@ export function hubRuntimeOfSettings(settings) {
     if (entry.settings === settings) return entry
   }
   return undefined
+}
+
+/**
+ * v2.1.0：记录最近一次模块活动，供只读 /api/memory-hub/status 观察「为什么没跑 / 最近跑了什么」。
+ * 只保留内存里的小对象，不写磁盘、不影响业务；runtime 缺失时静默忽略。
+ */
+export function recordHubRuntimeActivity(runtime, kind, detail = {}) {
+  if (!runtime || typeof runtime !== 'object' || typeof kind !== 'string' || kind === '') return
+  if (runtime.activity === null || typeof runtime.activity !== 'object') runtime.activity = {}
+  runtime.activity[kind] = { at: Date.now(), ...detail }
 }
 
 /** 读取本包 package.json 的版本号（传 import.meta.url）。 */

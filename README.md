@@ -4,6 +4,9 @@
 整包对外只有一个侧栏入口和一块统一面板——**记忆中枢**。
 **v2.0.0 起**宿主侧 8 个模块已拆成各自独立、可单独安装的 npm 包，共享 `dsh-memory-hub-core`；
 `dsh-memory-hub-local` 仍是「一键装全套」的整包与统一界面。详见 [`docs/PACKAGES.md`](./docs/PACKAGES.md)。
+**v2.1.0**：运行时可调项统一收进 `<记忆根>/hub-settings.json`（profile 只留路径/模块开关等锚点）；
+设置页只提交改动字段、显示每项来源并支持逐字段恢复；旧版的整表覆盖残留、旧 profile 可调项与
+`handoff.json` 在首次启动自动备份迁移；交接前不再自动调用整理 LLM（`autoSummarize` 改为手动整理开关，默认关）。
 
 ## 统一界面
 
@@ -11,11 +14,11 @@
 
 | 标签 | 内容 |
 |---|---|
-| 记忆 | 持久记忆库、注入审计、维护建议与「设置」标签（每轮自动带入记忆的大小上限、user 级记忆开关、写入上限、自动整理并保存记忆与其 token 上限、导入目录、旧版本快照份数） |
+| 记忆 | 持久记忆库、注入审计、维护建议与「设置」标签（每轮自动带入记忆的大小上限、user 级记忆开关、写入上限、手动整理开关与其条数/token 上限、导入目录、旧版本快照份数） |
 | 笔记 | 笔记列表、编辑器、标签、待办与检索；「笔记设置」按钮（笔记库目录、字号等）在列表顶部 |
 | 会话 | 当前工作区历史会话的全文检索、匹配事件/最近内容；底部「会话设置」含闲置清理天数与会话列表条数 |
-| 交接 | 自动交接的开关、触发比例、Token 阈值、冷却时间；查看当前与历史交接单 |
-| 设置 | 只放没有独立栏目归属的通用设置（自检报告最多条目数、自动自检总开关、每轮结束也自动检查（默认关）、注入提醒、提醒去重）；数据保险库状态/操作与「备份设置」；会话指令记忆（AGENTS.md）编辑 |
+| 交接 | 自动交接的开关、触发比例、Token 阈值、冷却时间（与统一设置同源，逐字段显示来源）；查看当前与历史交接单 |
+| 设置 | 只放没有独立栏目归属的通用设置（自检报告最多条目数、自动自检总开关、每轮结束也自动检查（默认关）、注入提醒、提醒去重）；数据保险库状态/操作与「备份设置」；会话指令记忆（AGENTS.md）编辑；运行状态（诊断） |
 | 关于与致谢 | 插件来源与第三方版权/许可声明 |
 
 原有的会话内集成（笔记右侧栏、页脚存为笔记、输入框插入引用、关联笔记等）保持不变。
@@ -50,7 +53,7 @@
 
 每个 `packages/*` 子包都有自己的 `package.json`、`dsh.bundle.patch` 指向的 `cordis.patch.yml`、中英 locale 与 `icon.svg`；
 `index.js` 只做命名导出（`name` / `inject` / `Config` / `apply`），不默认导出。
-整包 `index.js` 保留与 1.0.0 相同的完整 `Config`（旧 profile 的 `id: memory-hub` 覆盖与原 `modules.*` 开关继续生效），
+整包 `index.js` 保留旧 profile 的 `id: memory-hub` 兼容（路径锚点与 `modules.*` 开关继续生效；v2.1.0 起旧运行时可调项只用于一次性迁移到 hub-settings），
 按 `modules.*` 调用子包的 `apply`；子包独立安装时用 `dsh-memory-hub-core/runtime` 的共享运行时取得同一份 `hub-settings.json`。
 独立子包只含宿主能力，不含「记忆中枢」面板与 `/api/memory-hub/settings`；不要与整包同时安装同一模块。
 整包与子包的 tgz 由 `node tools/pack-packages.mjs` 产出（`bundleDependencies` 随包携带 core / 子包，无需 npm registry）。
@@ -81,7 +84,7 @@
 
 ## 自动会话交接
 
-上下文压力达到阈值（`handoff.thresholdTokens` 与 `handoff.thresholdRatio` 任一命中）时，
+上下文压力达到阈值（统一设置 `handoffThresholdTokens` 与 `handoffThresholdRatio` 任一命中）时，
 在 `turn/end` 给当前会话注入一条交接指令，触发生成交接单并调用 `handoff_now`：
 工具把交接单写入 `<工作目录>/projects/session-handoff/current.md`（旧单归档到 `history/`），
 再用 `sessionController.create({ workspaceId, agentPreset })` 新建同工作区会话并注入首条提示，
@@ -97,17 +100,12 @@
 - 补挂历史遗留会话：`POST /api/memory-hub/handoff`，body `{ "action": "attach", "cwd": "<工作目录>", "sessionId": "<会话 id>" }`。
   宿主会校验会话 header 的 cwd 与工作区 canonical 路径，不一致直接拒绝，不会误挂。
 
-profile 配置是默认值；在记忆中枢「交接」标签里保存的设置写入记忆根目录的
-`handoff.json` 旁车文件作为用户覆盖，合并优先级为「旁车覆盖 > profile 配置 > 插件默认」，
-保存后立即生效；「恢复配置默认值」会删除覆盖、回到 profile 配置。
-
-```yaml
-handoff:
-  enabled: true
-  thresholdRatio: 0.3
-  thresholdTokens: 0
-  cooldownMs: 600000
-```
+v2.1.0 起交接设置并入统一运行时设置：在记忆中枢「交接」标签里保存，写入 `<记忆根>/hub-settings.json` 的
+`handoffEnabled` / `handoffThresholdRatio` / `handoffThresholdTokens` / `handoffCooldownMs`，只存显式覆盖值，
+保存后立即生效；每个字段显示来源（已覆盖 / 内置默认），可单独「恢复默认」删除该字段覆盖。
+内置默认：启用 `true`、比例 `0.5`、token 阈值 `0`（只用比例）、冷却 `600000` 毫秒（10 分钟）。
+旧版 profile 的 `handoff.*` 与 `handoff.json` 在首次启动时自动迁移（先备份原文件，旧 handoff.json 改名为
+`handoff.json.migrated`，不再作为覆盖层读取）；`/api/memory-hub/handoff` 保留旧字段名的 config API 作兼容映射。
 
 交接单模板与流程在工作区 `projects/session-handoff/`（`README.md`、`template.md`）。
 
@@ -120,7 +118,7 @@ handoff:
   模型工具 `session_history_search` / `session_history_events` / `session_history_read` 仍按当前会话 `cwd` 精确隔离，只检索同一工作区的历史会话，并排除当前会话自身与 subagent 会话——面板可放宽，工具不放宽。
   路由侧 cwd 比较统一规范化（`resolve` + 去尾斜杠；Windows 大小写不敏感），容忍尾斜杠与盘符大小写差异。
 - **压缩时点与自动交接前自检**：`compaction/summary` 事件**不再**写 `compaction-*` 记忆（摘要与会话日志里的原文重复，而 `session_history_*` 能直接检索原文）。压缩发生时改由自检模块跑一次全量扫描：`recall_check` 的 `selfCheck` 读 `session.snapshotEvents()`（含被压缩掉的原文），发现未记录的强断言就注入一条「压缩后这些原文不会再回到上下文，请优先补记」的提醒。**v2.0.1**：自动交接通常在压缩阈值之前就切走旧会话，旧会话不会再触发 `compaction/summary`；因此 `auto-handoff` 在达到交接阈值、发交接提醒之前触发运行时的 `before-handoff` 事件，`recall-check` 借此做一次同级的全量自检并注入「即将自动交接、先补记再交接」提醒，交接提醒文案也会要求先处理这些补记。会话记忆模式为 `off` 时跳过自动自检。该自动自检由 `recallEnabled` 总开关控制（默认开）。
-- **记忆记录的实际触发路径**：默认在上下文压缩时**或自动交接前**自动自检（v2.0.1 起两个时点都真实存在），加上工作区收尾硬规则（`tools\session-recall-check.js`）与随时可用的手动 `recall_check` 工具；每轮 `turn/end` 自动自检默认关（设置页「每轮回答结束后也自动检查」`recallOnTurnEnd` 可显式打开，默认 `false`）。收尾 CLI 与插件共用 `packages/core/lib/extract.js`（`dsh-memory-hub-core/extract`）的唯一一份候选判定（不再各带一套）。真正的写入始终是 `memory_write` / `note_write`；上游 `dsh-auto-memory` 的 LLM 自动整理（`autoSummarize`，内置默认 true）原来只在 `agent/disposed` 触发——长驻桌面会话几乎不产生该事件（本机 12-17→12-18 的 `audit.jsonl` 69 条全是注入、0 条 consolidation；历史上仅在退出时触发→全部 aborted），**v2.0.2 起**在自动交接的 `before-handoff` 时点也会主动执行一次（旧会话归档前，agent 仍存活、provider/model 可用；仍受 `autoSummarize`、记忆模式 `off`、子代理过滤与 `autoSummarizeMaxMemories` 约束；`agent/disposed` 保留兜底，已取走的 capture 不重复跑）。自动整理质量取决于模型与输出，仍建议以明确的 `memory_write` / `note_write` 为准。
+- **记忆记录的实际触发路径**：默认在上下文压缩时**或自动交接前**自动自检（v2.0.1 起两个时点都真实存在），加上工作区收尾硬规则（`tools\session-recall-check.js`）与随时可用的手动 `recall_check` 工具；每轮 `turn/end` 自动自检默认关（设置页「每轮回答结束后也自动检查」`recallOnTurnEnd` 可显式打开，默认 `false`）。收尾 CLI 与插件共用 `packages/core/lib/extract.js`（`dsh-memory-hub-core/extract`）的唯一一份候选判定（不再各带一套）。真正的写入始终是 `memory_write` / `note_write`。上游 LLM 自动整理（`autoSummarize`）**v2.1.0 起改为仅手动、默认关**：v2.0.2 在自动交接 `before-handoff` 自动调用整理 LLM 的做法已撤出——交接时点只保留可观测的 `before-handoff` 自检提醒，让模型自己用 `memory_write` / `note_write` 补记，不再额外发一轮 LLM，也不再与手写补记并发改记忆库。需要整理时，先在「记忆 → 设置」打开「允许手动整理记忆」，再在对话里明确要求模型调用新工具 `memory_consolidate`；它把当前会话缓冲整理一次（受 `autoSummarizeMaxMemories` / `autoSummarizeMaxTokens` 与记忆模式 `off`、子代理过滤约束），审计记 `trigger=manual`；同一份缓冲取走后不会重复烧 token。`agent/disposed` 原兜底保留但同样受开关约束。自动整理质量取决于模型与输出，仍建议以明确的 `memory_write` / `note_write` 为准；`GET /api/memory-hub/status` 的 `maintenance` 可看到开关、模式和最近一次整理记录。
 - **采纳率埋点（v1.0.0）**：每次真正注入的提醒把模型看到的 token（最多 8 个）写到 `$DSH_HOME/storages/dsh-recall-check/usage.jsonl`；之后的 `memory_write` / `note_write` 成功时追加写入文本。`node tools/session-recall-usage.mjs [--json] [--hours 24]` 汇总：提醒后 24 小时窗口内被写入覆盖的 token 数 / 注入 token 数即采纳率（用与判定相同的 `isCovered` 口径）。尚无注入提醒时不产生该文件。
 - **指令记忆**：统一面板「设置」里的「会话指令记忆（AGENTS.md）」读写 `dsh-agent-instructions` 会加载的候选文件：`~/.dsh/AGENTS.md`、`~/.agents/AGENTS.md`，以及项目根到目标工作目录每一层的 `AGENTS.md` / `CLAUDE.md` 与 `.local.md` 叠加层。项目根按加载器语义：向上找 `.git`，找不到就把目标目录自身当根（不再走到盘符根）。写入是原子替换，白名单限定这些候选路径。
   - **预算与去重（与加载器一致）**：每条链（用户全局 = `~/.dsh` + `~/.agents` 同组；项目链按目录分组）上限 65536 字节，单文件超过 1 MiB 加载器会直接跳过（标记 `tooLarge`，编辑器禁止修改）；同组 trim 后 SHA-1 相同的文件只保留最早一个（标记 `dedupWith`），预算按去重后合计。界面显示全局链 / 项目链已用字节与预算。
@@ -133,7 +131,7 @@ handoff:
 
 一次 DSH 升级事故中，安装程序覆盖了 DSH 安装目录，而 `~/.dsh`（Junction）指向其中的 `dsh` 目录，记忆库连同会话一起被清空。记忆中枢自带的数据保险库现在会把这些数据自动快照到升级覆盖不到的位置：
 
-- **快照范围**（v0.3.21 起覆盖整个 `DSH_HOME`，排除可重建/缓存/大二进制）：记忆根目录（各作用域桶、`.history` 旧版本、`hub-settings.json` / `handoff.json`）、笔记目录、用户全局 `~/.dsh/AGENTS.md` 与 `~/.agents/AGENTS.md`（存在时）、`sessions/`、`storages/`、`attachments/`、`profiles/`（不含 `node_modules`）、顶层凭据与设置，以及 `DSH_HOME` 下其余非缓存的配置/状态文件。不备份：已单独覆盖的目录（`sessions/`、`storages/`、`attachments/`、`profiles/`）、`cache/`、`plugins/`、任意 `node_modules`、`*.log`、`data/` 下的 `bin/` 与 `cache.db`；`memory` 根级的 `audit.jsonl` / `search-usage.jsonl` 仍不进快照。**v0.3.27 另含 `desktop-userdata`**：桌面端 Electron userData（默认 Windows `%APPDATA%\@deepseek-ai\dsh-desktop`、macOS `~/Library/Application Support/@deepseek-ai/dsh-desktop`、Linux `$XDG_CONFIG_HOME/@deepseek-ai/dsh-desktop`；可用 `backup.userDataDir` 或环境变量 `DSH_DESKTOP_USER_DATA_DIR` 覆盖），备份设置/语言缓存/Cookies/Local Storage/plugin-operations 等小状态，跳过 Chromium 缓存与着色器目录（`Cache*`、`Code Cache*`、`GPUCache*`、`GPUPersistentCache*`、`GrShaderCache*`、`ShaderCache*`、`Dawn*Cache*`、`Shared Dictionary*`）及 `lockfile`、`*-journal`、`Singleton*`；不单独监听，随启动/定时/退出/手动快照带上变化。运行中被 Chromium 独占的文件（如正在使用的 `Cookies`）记入 manifest 的 `optionalSkippedFiles` 与状态 `lastOptionalSkipped`，不让整份快照变成 `complete=false`；`LOCK` 文件直接跳过（v0.3.28）。
+- **快照范围**（v0.3.21 起覆盖整个 `DSH_HOME`，排除可重建/缓存/大二进制）：记忆根目录（各作用域桶、`.history` 旧版本、`hub-settings.json` 及其迁移备份/记录）、笔记目录、用户全局 `~/.dsh/AGENTS.md` 与 `~/.agents/AGENTS.md`（存在时）、`sessions/`、`storages/`、`attachments/`、`profiles/`（不含 `node_modules`）、顶层凭据与设置，以及 `DSH_HOME` 下其余非缓存的配置/状态文件。不备份：已单独覆盖的目录（`sessions/`、`storages/`、`attachments/`、`profiles/`）、`cache/`、`plugins/`、任意 `node_modules`、`*.log`、`data/` 下的 `bin/` 与 `cache.db`；`memory` 根级的 `audit.jsonl` / `search-usage.jsonl` 仍不进快照。**v0.3.27 另含 `desktop-userdata`**：桌面端 Electron userData（默认 Windows `%APPDATA%\@deepseek-ai\dsh-desktop`、macOS `~/Library/Application Support/@deepseek-ai/dsh-desktop`、Linux `$XDG_CONFIG_HOME/@deepseek-ai/dsh-desktop`；可用 `backup.userDataDir` 或环境变量 `DSH_DESKTOP_USER_DATA_DIR` 覆盖），备份设置/语言缓存/Cookies/Local Storage/plugin-operations 等小状态，跳过 Chromium 缓存与着色器目录（`Cache*`、`Code Cache*`、`GPUCache*`、`GPUPersistentCache*`、`GrShaderCache*`、`ShaderCache*`、`Dawn*Cache*`、`Shared Dictionary*`）及 `lockfile`、`*-journal`、`Singleton*`；不单独监听，随启动/定时/退出/手动快照带上变化。运行中被 Chromium 独占的文件（如正在使用的 `Cookies`）记入 manifest 的 `optionalSkippedFiles` 与状态 `lastOptionalSkipped`，不让整份快照变成 `complete=false`；`LOCK` 文件直接跳过（v0.3.28）。
 - **快照位置**（v0.3.25 起）：默认在每用户数据目录，与盘符 / DSH_HOME 位置无关——Windows `%LOCALAPPDATA%\dsh-memory-hub\vault\`、macOS `~/Library/Application Support/dsh-memory-hub/vault/`、Linux `$XDG_DATA_HOME/dsh-memory-hub/vault/`（缺省 `~/.local/share`）；都在 DSH 安装目录与 `$DSH_HOME` 之外。可用插件配置 `backup.dir`、环境变量 `DSH_MEMORY_HUB_VAULT_DIR`，或面板「数据保险库」→「存储位置」修改（支持 `~`）；想把保险库放到另一块盘，就在 profile 里显式写 `backup.dir`，升级后想沿用旧目录也可以继续指向它。启动时校验目录：空/相对路径、盘符根、等于或位于记忆库/笔记库/DSH_HOME 内的目录会被拒绝；不可写时状态与面板显示 `lastError` 并停用备份，不静默换位置。换机时把旧保险库目录拷到新机可写位置，在「存储位置」填入该路径即可接管旧快照。
 - **触发**：启动时、记忆/笔记目录变化后 1.5 秒（`fs.watch` 防抖）、每 `backupIntervalMinutes` 分钟（默认 30）以及面板「立即备份」。内容没变不重复写；保留最近 `backupKeep` 份（默认 10）；注入审计流水 `audit.jsonl` / `search-usage.jsonl` 不进快照。
 - **v0.3.22 补充**：`sessions` / `storages` / `attachments` 也有递归监听（`DSH_HOME` 顶层与 `profiles` 两级为非递归监听），这些非记忆目录的变更最多约每 2 分钟合并成一份 `change` 快照；正常退出时同步补拍 `exit` 快照。快照中的未变文件跨快照用硬链接去重。
@@ -145,12 +143,12 @@ handoff:
 - **快照格式**：`<vault>/snapshots/<id>/manifest.json` + `data/<dataset>/<relpath>`；manifest 里每个文件带 sha256/size 与整份 contentHash，可脱离插件校验。
 - **体验设置**：`backupEnabled`、`backupKeep`、`backupIntervalMinutes` 在数据保险库卡片的「备份设置」里调整。
 
-- **v0.4.0 默认备份范围与排除**：默认（`backup.full=false`）只保 core：记忆根目录（含 `.history`、`hub-settings.json`、`handoff.json`）、笔记库、`$DSH_HOME/AGENTS.md` 与 `~/.agents/AGENTS.md`。系统态数据集（sessions、storages、attachments、profiles、home-extra、desktop-userdata）要显式 `backup.full: true`；full 模式也排除可重建缓存（`session-search.db*`、`dsh-market/catalog-served`）与明文凭据（`.credentials.yaml`、`openai-gateway/api-key`、`video-settings-token`、`cordis.patch.yml`、`Network/Cookies`、`Local State`）。
+- **v0.4.0 默认备份范围与排除**：默认（`backup.full=false`）只保 core：记忆根目录（含 `.history`、`hub-settings.json` 及其迁移备份/记录）、笔记库、`$DSH_HOME/AGENTS.md` 与 `~/.agents/AGENTS.md`。系统态数据集（sessions、storages、attachments、profiles、home-extra、desktop-userdata）要显式 `backup.full: true`；full 模式也排除可重建缓存（`session-search.db*`、`dsh-market/catalog-served`）与明文凭据（`.credentials.yaml`、`openai-gateway/api-key`、`video-settings-token`、`cordis.patch.yml`、`Network/Cookies`、`Local State`）。
 - **保留策略（v0.4.1 可调）**：`backupKeep` 是**最近快照的保底份数，不是总数上限**；`backupHourlyHours`（默认 24，0–168，0=关闭）是回看范围：最近多少小时内每小时从已有快照里留最新一份（不是备份间隔，不额外产生快照）；`backupDailyDays`（默认 7，0–90，0=关闭）是每天留最新一份的回看天数；快照产生频率由自动触发与 `backupIntervalMinutes` 定时备份检查间隔决定；最近一份 `pre-restore` 始终受保护。三档叠加后的总份数可能高于 `backupKeep`（默认大约 30 份，实际取决于变化频率）。这三项（后两项在 0.4.1 新增）都在「数据保险库 → 备份设置」里可调。
 
 ## 配置
 
-`memory_*` 的字段平铺在顶层，与旧 `dsh-auto-memory` 行字段同名，便于从旧配置直接迁移：
+**v2.1.0 起 profile 只保留锚点与模块开关**（运行时可调项一律在 `<记忆根>/hub-settings.json`，由 `HUB_SETTING_FIELDS` 一份 schema 定义默认值、范围和来源）：
 
 ```yaml
 - id: memory-hub
@@ -159,36 +157,36 @@ handoff:
     memoryDir: <DSH_HOME>/memory
     notes:
       rootDir: <WORKSPACE>/notes
-    recall:
-      enabled: true
-      injectReminder: true
-    handoff:
-      enabled: true
-      thresholdRatio: 0.3
-      thresholdTokens: 0
-```
-
-`recall.memoryDir` / `recall.notesDir` 留空时跟随 `memoryDir` 与 `notes.rootDir`。
-
-**按需启用子模块（v0.5.0）**：profile patch 的 `config.modules` 可把不用的模块设为 `false`，该模块不会注册任何工具、路由或监听（启动/重载插件后生效；`modules` 默认全为 `true`；设置路由始终保留）：
-
-```yaml
+    backup:
+      dir: F:\dsh-memory-hub-backup
+      userDataDir: ""
+      full: false
     modules:
       notes: false     # autoMemory / notes / recallCheck / autoHandoff / sessionHistory / sessionCleanup / instructions / vault
       autoHandoff: false
 ```
 
-这是同包内的启动时开关，不是独立插件包；把八个子系统拆成各自可装的包仍是后续工作，上游源码树/真 bundler 也尚未恢复（`client.js` 仍由 `tools/build-client.mjs` 自切分重建）。
+- 路径锚点：`memoryDir`、`notes.rootDir`（旧顶层 `rootDir` 兼容）、`recall.memoryDir` / `recall.notesDir`（留空跟随记忆库/笔记库）、`backup.dir` / `backup.userDataDir` / `backup.full`、`modules.*`。
+- 旧版 profile 中显式写过的运行时可调项（`maxBytes`、`enableUserScope`、`autoSummarize*`、`minImportance`、`staleAfterDays`、`recall.enabled/reportLimit/injectReminder/dedupe`、`handoff.*`）仍可被 schema 接收，但只用于首次启动的一次性迁移：与内置默认不同的显式值会迁成 `hub-settings.json` 覆盖值（保留用户意图）；`autoSummarize` 例外——旧 true 不迁移，新语义为「允许手动整理」且默认 false。迁移完成后这些字段留在 profile 里不再影响运行时。
+- 模块开关只决定整包是否挂载对应子包（关闭的模块不注册工具/路由/监听）；拆包与独立安装见 [`docs/PACKAGES.md`](./docs/PACKAGES.md)。
 
 ## 运行时设置
 
-面板可调项存在 `<记忆根>/hub-settings.json`（只存显式覆盖值），保存后立即生效。profile 配置里同名/同义的字段是默认值：没保存过覆盖值时生效值与界面都跟随 profile，点「恢复默认」删掉覆盖值后也回到 profile 值，profile 没写才回到内置默认。`enableUserScope`、`autoSummarizeMaxTokens`、`recall.enabled` / `injectReminder` / `dedupe` 即按此规则接入（v0.3.24）。内置默认在 v0.3.27 对齐当前常用配置：`autoSummarize` 为 true、`backupKeep` 为 10、`backupIntervalMinutes` 为 30、`cleanupDays` 为 7；handoff 的 `thresholdTokens` 内置默认为 0（只按比例阈值触发）。
+所有可调项都在 `<记忆根>/hub-settings.json`，**只存显式覆盖值**；`HUB_SETTING_FIELDS` 是唯一 schema（当前 30 项，含 `handoffEnabled` / `handoffThresholdRatio` / `handoffThresholdTokens` / `handoffCooldownMs`，以及 `autoSummarize*`）。
 
-- 记忆页「设置」：`maxBytes`、`enableUserScope`、`minImportance`、`staleAfterDays`、`autoSummarize`、`autoSummarizeMaxMemories`、`autoSummarizeMaxTokens`、`importSources`、`memoryBodyChars`、`memoryDescriptionChars`、`memoryTitleChars`、`memoryKeywordCount`、`memoryKeywordChars`、`snapshotLimit`。
+- `GET /api/memory-hub/settings` 返回 `{ values, overrides, defaults, sources, fields }`：`values` 是生效值，`overrides` 只含显式覆盖，`defaults` 是未覆盖时的默认值，`sources` 每项为 `override`（已覆盖）/ `profile`（独立子包/兼容 API 的贡献者默认）/ `default`（内置默认）。`POST` body `{ patch: { key: value } }` **只写 patch 里出现的 key**；任一字段非法整体拒绝；`null` 表示删除该字段覆盖（恢复默认）。
+- 面板每个字段显示来源徽标（已覆盖 / 来自 profile / 内置默认）；「已覆盖」字段旁有「恢复默认」可单独恢复；表单保存只提交与载入基线不同的字段，绝不会把其他页签的默认值连带写成覆盖。切换页签/重新打开后面板重新 GET 读同一份真实来源。
+- **v2.1.0 一次性迁移**（首次启动；幂等，有固定迁移 id，不重复执行）：
+  1. `hub-settings.json` 中等于「旧默认基线」（旧 profile 显式值，缺省为 v2.0.2 静态默认）的项视为旧版整表保存冻结的残留而删除；真正自定义的值（如本机 `backupHourlyHours: 6`、`backupDailyDays: 3`）保留为覆盖；
+  2. 旧 `handoff.json` 中不等于旧默认基线的值迁入 `handoff*` 字段；原文件先备份为 `handoff.json.pre-2.1.0.bak` 再改名为 `handoff.json.migrated`；
+  3. 旧 profile 的显式运行时可调项按上述规则迁为覆盖值；`autoSummarize` 旧 true 不迁（新默认 false）；
+  4. 迁移前原 `hub-settings.json` 备份为 `hub-settings.json.pre-2.1.0.bak`，迁移报告写入 `hub-settings.migrations.json`（状态接口的 `settings.migrations` 可读），原旧记忆模块 `settings.json` 仍按既有逻辑并入并改名 `.migrated`。
+- 记忆页「设置」：`maxBytes`、`enableUserScope`、`minImportance`、`staleAfterDays`、`autoSummarize`（允许手动整理，默认 false）、`autoSummarizeMaxMemories`、`autoSummarizeMaxTokens`、`importSources`、`memoryBodyChars`、`memoryDescriptionChars`、`memoryTitleChars`、`memoryKeywordCount`、`memoryKeywordChars`、`snapshotLimit`。
 - 会话页底部「会话设置」：`cleanupDays`、`sessionListLimit`。
-- 数据保险库「备份设置」：`backupEnabled`、`backupKeep`、`backupIntervalMinutes`。
-- 交接页：`handoff.json` 里的 `enabled` / `thresholdRatio` / `thresholdTokens` / `cooldownMs`（profile 配置作默认）。
+- 数据保险库「备份设置」：`backupEnabled`、`backupKeep`、`backupHourlyHours`、`backupDailyDays`、`backupIntervalMinutes`。
+- 交接页「交接设置」：`handoffEnabled`、`handoffThresholdRatio`、`handoffThresholdTokens`、`handoffCooldownMs`（`/api/memory-hub/handoff` 的旧字段名 `enabled/thresholdRatio/thresholdTokens/cooldownMs` 仅作兼容映射）。
 - 设置页：`recallReportLimit`、`recallEnabled`、`recallOnTurnEnd`、`recallInjectReminder`、`recallDedupe`。`recallEnabled` 是自动自检总开关（默认开，上下文压缩时与自动交接前自动检查）；`recallOnTurnEnd` 控制每轮 `turn/end` 是否也自动自检（默认关）。关闭自动自检后手动 `recall_check` 工具始终可用；`recallInjectReminder` 关闭时仍写报告但不注入提醒。
+- **只读诊断 `GET /api/memory-hub/status`**：返回插件版本、8 个模块各自的 `{enabled, loaded, error?}`、设置来源统计与迁移记录摘要、最近一次交接/自检活动（`activity.handoff` / `activity.recall`）、`handoff.beforeHandoffExtraLlmCalls`（固定 0，交接前不再额外调用整理 LLM）、`maintenance`（`mode: manual-only`、开关、工具名、限额、最近一次整理审计）与 `recall` 配置摘要。设置页底部「运行状态（诊断）」卡片展示同一信息并可刷新。
 
 路径类：`backup.dir`（保险库目录）可在数据保险库卡片的「存储位置」里改——保存会写入 profile 配置并重载插件，旧快照留在原处不自动搬，填一个拷过来的旧保险库目录即可接管；`backup.userDataDir`（v0.3.27，桌面端 userData 目录）默认按平台 AppData 推导，也可在 profile 配置或 `DSH_DESKTOP_USER_DATA_DIR` 里显式指定；`memoryDir`、`recall.memoryDir/notesDir` 仍只在 profile 配置 / 环境变量里设置；`notes.rootDir` 仍由笔记设置面板的既有「笔记库目录」入口管理。`notes.rootDir` 指向的盘符不存在时（例如把 profile 带到没有该盘的机器），笔记页会报明确错误而不是显示空库，去「笔记设置」改成当前机器的目录即可。
 
@@ -206,8 +204,8 @@ npm install                              # 根目录安装工作区链接（9 �
 cd vendor/dsh-auto-memory && npm ci      # 仅首次/升级上游后；node_modules 与 lib 不入库
 cd ../.. && node tools/build-client.mjs  # tsdown 从 vendor TS/TSX 源码构建 host+client → 组装 client.js 并同步 packages/auto-memory/lib/auto-memory-host.js
 node tools/check-vendor-patches.mjs     # 校验 vendor 源与构建产物的补丁锚点
-node --test "test/*.test.js"            # 本包自有 112 条测试（含 5 条拆包契约）
-node --test                             # 另含 vendor 上游测试，共 154 条
+node --test "test/*.test.js"            # 本包自有回归测试（v2.1.0 为 119 条，含拆包契约与设置单源/迁移/手动整理/热升级用例）
+cd vendor/dsh-auto-memory && npm test   # vendor 上游 vitest（需在 vendor 目录单独跑；其中部分用例依赖旧的设置桩，见开发日志）
 node tools/pack-packages.mjs --out <目录>  # 产出 core + 8 子包 + 整包共 10 个 tgz（另有 --skip-build）
 ```
 
@@ -217,7 +215,7 @@ node tools/pack-packages.mjs --out <目录>  # 产出 core + 8 子包 + 整包�
 
 ## 版本号规则
 
-版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是上游源码树 + tsdown 真构建，**v2.0.0** 是把 8 个宿主模块拆成独立 npm 包并抽出共享 core。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
+版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是上游源码树 + tsdown 真构建，**v2.0.0** 是把 8 个宿主模块拆成独立 npm 包并抽出共享 core，**v2.1.0** 是设置单源 / 配置源统一 / 交接时点撤掉自动整理 LLM 的架构级修复（有自动备份迁移）。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
 
 ## 授权
 

@@ -11,6 +11,7 @@
 import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 // 类型层面:使 AssembleContext 的 agent 字段声明合并生效(来自 dsh-agent)
 import type {} from '@deepseek-ai/dsh-agent'
@@ -36,7 +37,7 @@ export interface Config {
   memoryDir?: string
   /** 是否启用用户级作用域(_user 目录注入所有会话)。 */
   enableUserScope: boolean
-  /** P1:会话结束自动总结固化(需要可用模型路由;失败静默不影响会话)。 */
+  /** v2.1.0：允许手动整理记忆（默认关；由 memory_consolidate 显式触发，不再在交接前/会话结束时偷偷调用）。 */
   autoSummarize: boolean
   /** 单次固化最多写入的新记忆数。 */
   autoSummarizeMaxMemories: number
@@ -48,8 +49,6 @@ export interface Config {
   staleAfterDays: number
   /** 记忆中枢共享设置句柄（由 dsh-memory-hub-local 的 index.js 注入；独立运行时缺失会拒绝挂载）。 */
   hubSettings?: unknown
-  /** v2.0.2：记忆中枢运行时钩子注册器（before-handoff）；独立挂载缺失时不注册。 */
-  onBeforeHandoff?: (handler: (session: { id: string }) => void) => (() => void) | void
 }
 
 export const Config: z<Config> = z.object({
@@ -96,20 +95,31 @@ export function apply(ctx: Context, config: Config): void {
 
   // v0.3.4：压缩不再写记忆，改由 dsh-memory-hub-local 的 recall-check 在 compaction/summary 时点自检。
   const consolidation = registerConsolidation(ctx, store, live, run => appendAudit(rootDir, run), sessionMode)
-  // v2.0.2：自动交接在压缩前归档旧会话，host 的 agent/disposed 在长驻会话里几乎不触发
-  // （实测审计里 0 条 consolidation 记录，历史上仅在退出时触发→全部 aborted）。
-  // 在「即将自动交接、旧会话归档前」主动固化一次，让 autoSummarize 这个设置真正有可用触发点；
-  // agent/disposed 的原挂点保留作兜底（已取走的 capture 不会重复固化）。
-  if (typeof config.onBeforeHandoff === 'function') {
-    ctx.effect(() => config.onBeforeHandoff!((session) => {
-      try {
-        const agent = ctx.get('agents')?.get(session.id)
-        if (agent !== undefined && (agent as { options?: unknown }).options !== undefined) {
-          consolidation.consolidateNow(agent)
-        }
-      } catch {}
-    }), 'dsh-auto-memory before-handoff consolidation')
-  }
+  // v2.1.0（复盘 P0-2）：撤掉 before-handoff 的自动 LLM 整理——交接时点只保留
+  // 「提醒模型自己补记」这条可观测主路径，不再与它并发写记忆库、不再多花一轮生成。
+  // 整理改为用户在明确要求时调用 memory_consolidate（还需先在设置里允许 autoSummarize）；
+  // agent/disposed 原兜底保留（显式开启 autoSummarize 时才会触发）。
+  ctx.tools.register(defineTool({
+    name: 'memory_consolidate',
+    description: '手动整理记忆：把当前会话中尚未整理的对话提炼成少量长期记忆并写入记忆库。只在用户明确要求「整理记忆 / 手动整理」时调用；它会额外发起一次 LLM 请求（消耗 token），并要求记忆中枢设置里的「允许手动整理记忆」已开启（默认关）。',
+    parameters: {},
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: value }],
+    },
+    async execute(_args, exec) {
+      const agent = exec?.agent
+      if (!agent?.session?.id) return '无法取得当前会话，未执行记忆整理。'
+      if (live.autoSummarize !== true) return '记忆整理当前未开启（默认关）。请先在记忆中枢设置 → 记忆里打开「允许手动整理记忆」，再明确要求整理。'
+      const result = await consolidation.consolidateNow(agent, 'manual')
+      if (result === undefined) return '当前会话没有可整理的对话缓冲（可能刚加载插件、会话记忆模式为 off，或是子代理会话）。请在本会话正常对话几轮后再试。'
+      if (result.outcome === 'completed') {
+        return `记忆整理已完成：检查 ${result.candidates} 条候选，写入 ${result.written} 条（单次最多写入 ${live.autoSummarizeMaxMemories} 条，模型输出上限 ${live.autoSummarizeMaxTokens} token）。`
+      }
+      return `记忆整理未写入新记忆：${result.outcome}（检查 ${result.candidates} 条候选）。`
+    },
+    presentCall: () => ({ card: 'generic', title: 'Memory consolidate (manual)', kind: 'other', rawInput: {} }),
+  }))
 
   // P2-2:Web 面板 API(宿主半路由)。connection 服务由 web-app 组合提供,
   // 加载顺序晚于本插件——用 inject 回调等待服务就绪再注册(非 web 组合永不回调)。

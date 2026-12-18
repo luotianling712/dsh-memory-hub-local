@@ -22,7 +22,7 @@ const checks = [
     '正文超过 ${limits.bodyChars} 字符',
     '写入或更新一条持久记忆',
     'snapshots: {',
-    'before-handoff consolidation',
+    'memory_consolidate',
     'consolidateNow',
   ]],
   ['packages/notes/lib/note-host.js', [
@@ -38,8 +38,9 @@ const checks = [
     'acquireHubRuntime',
     'authoritativeDefaults: true',
     'embeddedInHub: true',
-    'enableUserScope: memoryConfig.enableUserScope',
-    'recallEnabled: recallConfig.enabled',
+    'legacyProfileRuntimeDefaults',
+    '/api/memory-hub/status',
+    'hubSettings.snapshot()',
     "import * as autoMemory from 'dsh-memory-hub-auto-memory'",
   ]],
   ['packages/core/lib/runtime.js', [
@@ -55,6 +56,8 @@ const checks = [
     'configure(defaults)',
     'export const HUB_SETTING_FIELDS',
     'AUTO_MEMORY_SETTING_KEYS',
+    'export function migrateHubSettings',
+    'sources: ()',
   ]],
   ['client.js', [
     "const tabs = [\n\t\t\t[\"library\", \"libraryTab\"],\n\t\t\t[\"activity\", \"activityTab\"],\n\t\t\t[\"maintenance\", \"maintenanceTab\"],\n\t\t\t[\"settings\", \"settingsTitle\"]\n\t\t];",
@@ -75,10 +78,10 @@ const checks = [
 const sourceChecks = [
   ['vendor/dsh-auto-memory/src/store.ts', ['export function requireHubSettings()', 'memorySettingsOverrides', 'archiveMemorySnapshot', 'pruneOrphanSnapshots', 'AUTO_MEMORY_SETTING_KEYS']],
   ['vendor/dsh-auto-memory/src/tools.ts', ['recordRecallWrite', '正文超过 ${limits.bodyChars} 字符', 'snapshots']],
-  ['vendor/dsh-auto-memory/src/memory-api.ts', ["sources[field] = Object.prototype.hasOwnProperty.call(overrides, field) ? 'override' : 'default'"]],
+  ['vendor/dsh-auto-memory/src/memory-api.ts', ['allSources[field]', 'hub.sources']],
   ['vendor/dsh-auto-memory/src/client/MemoryPage.tsx', ['renderHubPrefs']],
-  ['vendor/dsh-auto-memory/src/index.ts', ['onBeforeHandoff', 'before-handoff consolidation', 'consolidation.consolidateNow(agent)']],
-  ['vendor/dsh-auto-memory/src/consolidate.ts', ['consolidateNow', 'runForAgent', "ctx.on('agent/disposed', ({ agent }) => { runForAgent(agent) })"]],
+  ['vendor/dsh-auto-memory/src/index.ts', ['memory_consolidate', "consolidateNow(agent, 'manual')", 'v2.1.0（复盘 P0-2）']],
+  ['vendor/dsh-auto-memory/src/consolidate.ts', ['consolidateNow', 'runForAgent', 'trigger', "ctx.on('agent/disposed', ({ agent }) => { runForAgent(agent) })"]],
   ['vendor/dsh-note/client.js', ['showSettings', "page.settings", 'SettingsPanel']],
 ]
 

@@ -4,12 +4,11 @@
 // 依赖的 Host 服务都按可选处理（tokenMeter / sessionController / workingDirectory），
 // 缺失时对应功能降级，不影响记忆与笔记。
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { isLoopbackRequest, writeJson } from 'dsh-memory-hub-core/http-guards'
-import { emitHubRuntimeEvent } from 'dsh-memory-hub-core/runtime'
+import { emitHubRuntimeEvent, recordHubRuntimeActivity } from 'dsh-memory-hub-core/runtime'
 
 const API = '/api/memory-hub/handoff'
 const PENDING_TTL_MS = 5 * 60 * 1000
@@ -118,100 +117,56 @@ function reachedThreshold(config, pressure) {
 }
 
 export function apply(ctx, config = {}) {
-  const cfg = {
-    enabled: config.enabled !== false,
-    thresholdRatio: Number.isFinite(Number(config.thresholdRatio)) ? Number(config.thresholdRatio) : 0.5,
-					thresholdTokens: Number.isFinite(Number(config.thresholdTokens)) ? Number(config.thresholdTokens) : 0,
-    cooldownMs: Number.isFinite(Number(config.cooldownMs)) ? Number(config.cooldownMs) : 10 * 60 * 1000,
-    // v2.0.1：同记忆根的共享运行时；达到交接阈值时先触发 before-handoff（recall-check 自检）再发交接提醒
-    runtime: config.hubRuntime,
+  // v2.1.0（P0-3）：交接的 4 个运行时可调项统一存进 hub-settings.json；
+  // handoff.json 不再读写（首次启动由 core 迁移器备份后改名为 .migrated）。
+  // 这里的 HTTP 路由保留旧字段名（enabled/thresholdRatio/thresholdTokens/cooldownMs）兼容旧客户端，
+  // 内部映射到 hub 字段 handoffEnabled/handoffThresholdRatio/handoffThresholdTokens/handoffCooldownMs。
+  // v2.0.1：同记忆根的共享运行时；达到交接阈值时先触发 before-handoff（recall-check 自检）再发交接提醒。
+  const runtime = config.hubRuntime
+  const hubSettings = config.hubSettings && typeof config.hubSettings.values === 'function' ? config.hubSettings : undefined
+  const FALLBACK = { handoffEnabled: true, handoffThresholdRatio: 0.5, handoffThresholdTokens: 0, handoffCooldownMs: 600000 }
+  const currentSettings = () => hubSettings ? hubSettings.values() : FALLBACK
+  const API_TO_HUB = {
+    enabled: 'handoffEnabled',
+    thresholdRatio: 'handoffThresholdRatio',
+    thresholdTokens: 'handoffThresholdTokens',
+    cooldownMs: 'handoffCooldownMs',
   }
-  // 统一面板里的交接设置写入记忆根目录下的 handoff.json 旁车文件；
-  // profile 配置仍是默认值，旁车只存用户覆盖，null 表示恢复 profile 默认。
-  const defaults = { ...cfg }
-  const settingsDir = typeof config.settingsDir === 'string' ? config.settingsDir : ''
-  const settingsFile = settingsDir === '' ? '' : join(settingsDir, 'handoff.json')
-  const CONFIG_KEYS = ['enabled', 'thresholdRatio', 'thresholdTokens', 'cooldownMs']
-
-  const validateConfigField = (key, value) => {
-    if (key === 'enabled') return typeof value === 'boolean' ? value : undefined
-    if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
-    if (key === 'thresholdRatio') return value > 0 && value <= 1 ? value : undefined
-    if (key === 'thresholdTokens') return Number.isInteger(value) && value >= 0 && value <= 100000000 ? value : undefined
-    if (key === 'cooldownMs') return Number.isInteger(value) && value >= 0 && value <= 86400000 ? value : undefined
-    return undefined
-  }
-
-  const readConfigOverrides = () => {
-    if (settingsFile === '') return {}
-    let parsed
-    try {
-      parsed = JSON.parse(readFileSync(settingsFile, 'utf8'))
-    } catch {
-      return {}
+  const publicConfig = () => {
+    const s = currentSettings()
+    return {
+      enabled: s.handoffEnabled,
+      thresholdRatio: s.handoffThresholdRatio,
+      thresholdTokens: s.handoffThresholdTokens,
+      cooldownMs: s.handoffCooldownMs,
     }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+  }
+  const publicSources = () => {
+    const sources = hubSettings?.sources?.() ?? {}
     const out = {}
-    for (const key of CONFIG_KEYS) {
-      if (!Object.prototype.hasOwnProperty.call(parsed, key)) continue
-      const value = validateConfigField(key, parsed[key])
-      if (value !== undefined) out[key] = value
+    for (const [apiKey, hubKey] of Object.entries(API_TO_HUB)) out[apiKey] = sources[hubKey] ?? 'default'
+    return out
+  }
+  const publicOverrides = () => {
+    const overrides = hubSettings?.overrides?.() ?? {}
+    const out = {}
+    for (const [apiKey, hubKey] of Object.entries(API_TO_HUB)) {
+      if (Object.prototype.hasOwnProperty.call(overrides, hubKey)) out[apiKey] = overrides[hubKey]
     }
     return out
   }
-
-  const applyConfigOverrides = (overrides) => {
-    for (const key of CONFIG_KEYS) cfg[key] = Object.prototype.hasOwnProperty.call(overrides, key) ? overrides[key] : defaults[key]
-  }
-
-  const publicConfig = () => ({
-    enabled: cfg.enabled,
-    thresholdRatio: cfg.thresholdRatio,
-    thresholdTokens: cfg.thresholdTokens,
-    cooldownMs: cfg.cooldownMs,
-  })
-
-  applyConfigOverrides(readConfigOverrides())
-
   const updateConfig = async (patch) => {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return { ok: false, error: 'patch 必须是对象' }
-    if (settingsFile === '') return { ok: false, error: '未配置交接设置目录，无法保存' }
-    const validated = {}
+    if (!hubSettings) return { ok: false, error: '共享设置句柄缺失，无法保存' }
+    const mapped = {}
     for (const key of Object.keys(patch)) {
-      if (!CONFIG_KEYS.includes(key)) return { ok: false, error: `未知字段：${key}` }
-      if (patch[key] === null) {
-        validated[key] = null
-        continue
-      }
-      const value = validateConfigField(key, patch[key])
-      if (value === undefined) return { ok: false, error: `字段不合法：${key}` }
-      validated[key] = value
+      const hubKey = API_TO_HUB[key]
+      if (hubKey === undefined) return { ok: false, error: `未知字段：${key}` }
+      mapped[hubKey] = patch[key]
     }
-    let next
-    try {
-      mkdirSync(settingsDir, { recursive: true })
-      // 读-改-写在文件锁内完成，避免并发保存互相覆盖。
-      await withFileLock(settingsFile, async () => {
-        next = readConfigOverrides()
-        for (const key of Object.keys(validated)) {
-          if (validated[key] === null) delete next[key]
-          else next[key] = validated[key]
-        }
-        // 原子写入：先写临时文件再 rename，避免中断时把 handoff.json 写成半截 JSON。
-        const tmp = join(settingsDir, `.handoff.json.${process.pid}-${randomUUID()}.tmp`)
-        writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
-        try {
-          renameSync(tmp, settingsFile)
-        } catch (error) {
-          try { rmSync(tmp, { force: true }) } catch {}
-          throw error
-        }
-      })
-    } catch (error) {
-      return { ok: false, error: `写入失败：${error instanceof Error ? error.message : String(error)}` }
-    }
-    applyConfigOverrides(next)
-    return { ok: true, config: publicConfig(), overrides: next }
+    const result = await hubSettings.update(mapped)
+    if (!result.ok) return { ok: false, error: result.error }
+    return { ok: true, config: publicConfig(), sources: publicSources(), overrides: publicOverrides() }
   }
 
   const readHandoffDocs = (cwd) => {
@@ -403,18 +358,26 @@ export function apply(ctx, config = {}) {
   ctx.tools.register(tool)
 
   ctx.on('session/event', (session, event) => {
-    if (!session || !event || event.type !== 'turn/end' || !cfg.enabled) return
+    if (!session || !event || event.type !== 'turn/end') return
+    const s = currentSettings()
+    if (!s.handoffEnabled) return
     if (session.header?.origin === 'subagent' || (session.header?.delegationDepth ?? 0) > 0) return
     if (handedOff.has(session.id)) return
     const last = requestedAt.get(session.id)
-    if (last !== undefined && Date.now() - last < cfg.cooldownMs) return
+    if (last !== undefined && Date.now() - last < s.handoffCooldownMs) return
     const pressure = readPressure(ctx, session)
-    if (!reachedThreshold(cfg, pressure)) return
+    if (!reachedThreshold({ thresholdRatio: s.handoffThresholdRatio, thresholdTokens: s.handoffThresholdTokens }, pressure)) return
     // v2.0.1：自动交接在压缩前切走旧会话，旧会话之后不会再触发 compaction/summary；
     // 在此触发 before-handoff，让 recall-check 有机会在归档前补做一次「压缩同级」自检并提醒。
-    try { emitHubRuntimeEvent(cfg.runtime, 'before-handoff', session) } catch {}
+    try { emitHubRuntimeEvent(runtime, 'before-handoff', session) } catch {}
     if (!nudge(session, pressure)) return
     requestedAt.set(session.id, Date.now())
+    recordHubRuntimeActivity(runtime, 'handoff', {
+      sessionId: session.id,
+      kind: 'nudge',
+      ratio: pressure?.ratio ?? null,
+      tokens: pressure?.tokens ?? null,
+    })
   })
 
   ctx.on('session/disposed', (session) => {
@@ -443,7 +406,7 @@ export function apply(ctx, config = {}) {
                 } catch {
                   url = new URL(API, 'http://127.0.0.1')
                 }
-                const body = { ok: true, pending: pendingOpen, config: publicConfig() }
+                const body = { ok: true, pending: pendingOpen, config: publicConfig(), sources: publicSources(), overrides: publicOverrides() }
                 if (url.searchParams.get('view') === 'full') {
                   body.handoff = readHandoffDocs(url.searchParams.get('cwd') ?? '')
                 }

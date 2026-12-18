@@ -151,7 +151,7 @@ test('v0.3.24：新增 5 项运行时设置——默认值/范围/类型校验/�
   }
 })
 
-test('v0.3.24：profile 配置是默认基线——未覆盖时 values 跟随 profile，null 恢复回 profile 值', async () => {
+test('v2.1.0：旧 profile 显式运行时可调项一次性迁为 hub-settings 覆盖；恢复默认回内置默认', async () => {
   const h = mount({
     enableUserScope: false,
     autoSummarizeMaxTokens: 4096,
@@ -165,11 +165,17 @@ test('v0.3.24：profile 配置是默认基线——未覆盖时 values 跟随 pr
     assert.equal(g.body.values.recallEnabled, false)
     assert.equal(g.body.values.recallInjectReminder, false)
     assert.equal(g.body.values.recallDedupe, false)
+    assert.equal(g.body.sources.enableUserScope, 'override', '旧 profile 值已迁入统一设置覆盖层')
+    const disk = JSON.parse(readFileSync(join(h.memory, 'hub-settings.json'), 'utf8'))
+    assert.equal(disk.enableUserScope, false)
+    assert.equal(disk.recallEnabled, false)
+    assert.equal(Object.values(g.body.sources).includes('profile'), false, '迁移后不再有透明 profile 覆盖层')
 
     const saved = await callRoute(route, { method: 'POST', body: { patch: { enableUserScope: true } } })
     assert.equal(saved.body.values.enableUserScope, true)
     const reset = await callRoute(route, { method: 'POST', body: { patch: { enableUserScope: null } } })
-    assert.equal(reset.body.values.enableUserScope, false)
+    assert.equal(reset.body.values.enableUserScope, true, 'null 恢复内置默认，而不是旧 profile 值')
+    assert.equal(reset.body.sources.enableUserScope, 'default')
   } finally {
     h.restore()
   }
@@ -200,7 +206,7 @@ test('v0.3.24：enableUserScope 运行时热生效——关掉立即拒绝 user 
   }
 })
 
-test('v0.3.24：autoSummarizeMaxTokens 立即同步到记忆 live 配置（config.get 可见 override/恢复 profile）', async () => {
+test('v2.1.0：autoSummarizeMaxTokens 立即同步到记忆 live 配置（config.get 来源与 hub-settings 一致）', async () => {
   const fetches = []
   const h = mount({ autoSummarizeMaxTokens: 4096 }, {
     connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } },
@@ -211,7 +217,7 @@ test('v0.3.24：autoSummarizeMaxTokens 立即同步到记忆 live 配置（confi
     const read = async () => (await cfgGet.fetch(new Request('http://127.0.0.1/api/auto-memory/config.get'))).json()
     const before = await read()
     assert.equal(before.effective.autoSummarizeMaxTokens, 4096)
-    assert.equal(before.sources.autoSummarizeMaxTokens, 'default')
+    assert.equal(before.sources.autoSummarizeMaxTokens, 'override', '旧 profile 值迁为覆盖')
 
     const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
     const saved = await callRoute(route, { method: 'POST', body: { patch: { autoSummarizeMaxTokens: 8192 } } })
@@ -223,7 +229,7 @@ test('v0.3.24：autoSummarizeMaxTokens 立即同步到记忆 live 配置（confi
     const reset = await callRoute(route, { method: 'POST', body: { patch: { autoSummarizeMaxTokens: null } } })
     assert.equal(reset.status, 200)
     const back = await read()
-    assert.equal(back.effective.autoSummarizeMaxTokens, 4096)
+    assert.equal(back.effective.autoSummarizeMaxTokens, HUB_SETTING_FIELDS.autoSummarizeMaxTokens.default)
     assert.equal(back.sources.autoSummarizeMaxTokens, 'default')
   } finally {
     h.restore()
@@ -395,14 +401,16 @@ test('v0.3.24：createHubSettings defaults 参数只收合法字段，非法值�
 })
 
 
-test('v0.3.29：默认基线两端口径一致——无覆盖值时 hub-settings values 与 auto-memory effective 相同', async () => {
+test('v2.1.0：默认基线两端口径一致；autoSummarize 默认关，可显式开启并恢复默认', async () => {
   const fetches = []
   const h = mount({}, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
   try {
     const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
     const g = await callRoute(route)
-    assert.equal(g.body.values.autoSummarize, true)
+    assert.equal(g.body.values.autoSummarize, false)
     assert.equal(g.body.values.maxBytes, 16384)
+    assert.equal(g.body.overrides && Object.keys(g.body.overrides).length, 0)
+    assert.equal(g.body.sources.autoSummarize, 'default')
     const cfgGet = fetches.find((f) => f.path === '/api/auto-memory/config.get')
     const read = async () => (await cfgGet.fetch(new Request('http://127.0.0.1/api/auto-memory/config.get'))).json()
     const before = await read()
@@ -412,13 +420,15 @@ test('v0.3.29：默认基线两端口径一致——无覆盖值时 hub-settings
     // v0.5.0：非覆盖来源统一标 default（不再把内置默认/基线误标成 profile）
     assert.equal(before.sources.maxBytes, 'default')
     assert.equal(before.sources.autoSummarize, 'default')
-    const saved = await callRoute(route, { method: 'POST', body: { patch: { autoSummarize: false } } })
+    const saved = await callRoute(route, { method: 'POST', body: { patch: { autoSummarize: true } } })
     assert.equal(saved.status, 200)
-    assert.equal((await read()).effective.autoSummarize, false)
+    assert.equal((await read()).effective.autoSummarize, true)
+    assert.equal(saved.body.sources.autoSummarize, 'override')
     const reset = await callRoute(route, { method: 'POST', body: { patch: { autoSummarize: null } } })
     assert.equal(reset.status, 200)
-    assert.equal(reset.body.values.autoSummarize, true)
-    assert.equal((await read()).effective.autoSummarize, true)
+    assert.equal(reset.body.values.autoSummarize, false)
+    assert.equal((await read()).effective.autoSummarize, false)
+    assert.equal(reset.body.sources.autoSummarize, 'default')
   } finally {
     h.restore()
   }
@@ -639,19 +649,19 @@ test('v2.0.1：自动交接阈值触发前先跑一次记忆自检并注入提�
   }
 })
 
-test('v2.0.2：autoSummarize 在自动交接前真正执行一次并落盘（不再等长驻会话里几乎不发生的 agent/disposed）', async () => {
+test('v2.1.0：交接前不再自动调用整理 LLM；只有显式开启后的手动 memory_consolidate 才整理', async () => {
   let sessionRef
   let agentRef
   const prompts = []
   const llmRequests = []
   const candidate = [{
-    name: 'pre-handoff-auto-memory',
-    title: '交接前自动整理',
-    description: '自动整理在自动交接前成功写入了这条项目记忆。',
+    name: 'manual-consolidate-memory',
+    title: '手动整理',
+    description: '手动整理在用户明确要求后成功写入了这条项目记忆。',
     type: 'project',
     scope: 'project',
     importance: 8,
-    body: '自动整理在自动交接前真正运行了一次。',
+    body: '手动整理真正运行了一次。',
   }]
   const h = mount(
     { handoff: { enabled: true, thresholdRatio: 0.3, thresholdTokens: 0, cooldownMs: 600000 } },
@@ -684,27 +694,58 @@ test('v2.0.2：autoSummarize 在自动交接前真正执行一次并落盘（不
     emit('user/message', userEvent.data)
     emit('assistant/message', assistantEvent.data)
 
-    // 没有 agent/disposed：仅靠自动交接阈值（before-handoff）触发
+    // 默认 autoSummarize=false：手动整理被明确拒绝，不发 LLM 请求
+    const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+    const g = await callRoute(route)
+    assert.equal(g.body.values.autoSummarize, false, 'v2.1.0 起手动整理默认关')
+    const tool = h.tools.find((t) => t.name === 'memory_consolidate')
+    assert.ok(tool, '应注册显式的手动整理工具 memory_consolidate')
+    const denied = await tool.execute({}, { agent: agentRef })
+    assert.match(String(denied), /未开启/)
+    assert.equal(llmRequests.length, 0)
+
+    // 即使显式打开 autoSummarize，自动交接阈值也不触发任何整理 LLM（P0-2）
+    const enabled = await callRoute(route, { method: 'POST', body: { patch: { autoSummarize: true } } })
+    assert.equal(enabled.status, 200)
     emit('turn/end', { turn: 1 })
+    const nudged = await waitFor(() => prompts.length === 1)
+    assert.ok(nudged, '交接提醒仍应发出')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(llmRequests.length, 0, '交接提醒只提醒模型自己补记，不额外调用整理 LLM')
     const auditFile = join(h.memory, 'audit.jsonl')
-    const completed = await waitFor(() => {
-      if (!existsSync(auditFile)) return undefined
-      const runs = readFileSync(auditFile, 'utf8').split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line))
-        .filter((entry) => entry.kind === 'consolidation')
-      return runs.find((entry) => entry.outcome === 'completed') ? runs : undefined
-    })
-    assert.ok(completed, 'autoSummarize 应在 before-handoff 时完成一次 LLM 整理并记入审计')
-    assert.equal(completed.length, 1, '同一次交接只整理一次（不由 agent/disposed 重跑）')
+    assert.equal(existsSync(auditFile), false, '交接时点不产生 consolidation 审计')
+
+    // 用户明确要求整理：手动工具触发一次整理并落盘
+    const result = await tool.execute({}, { agent: agentRef })
+    assert.match(String(result), /记忆整理已完成/)
+    const completed = readFileSync(auditFile, 'utf8').split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line))
+      .filter((entry) => entry.kind === 'consolidation')
+    assert.equal(completed.length, 1)
     assert.equal(completed[0].outcome, 'completed')
+    assert.equal(completed[0].trigger, 'manual')
     assert.ok(completed[0].written >= 1, '整理结果应真正写入记忆库')
     assert.equal(llmRequests.length, 1)
     assert.equal(llmRequests[0].provider, 'test-provider')
     assert.equal(llmRequests[0].model, 'test-model')
     assert.equal(llmRequests[0].sessionId, 'session-rt04')
-    assert.equal(prompts.length, 1, '交接提醒仍应发出')
+
+    // 同一份缓冲已被取走：再次调用不会重复烧 LLM
+    const second = await tool.execute({}, { agent: agentRef })
+    assert.match(String(second), /没有可整理的对话缓冲/)
+    assert.equal(llmRequests.length, 1)
+
+    // 只读 status 可观察：仅手动模式、最近一次整理来自 manual、交接活动已记录
+    const statusRoute = h.routes.find((r) => r.path === '/api/memory-hub/status')
+    assert.ok(statusRoute, '应注册只读状态路由')
+    const st = await callRoute(statusRoute)
+    assert.equal(st.status, 200)
+    assert.equal(st.body.maintenance.mode, 'manual-only')
+    assert.equal(st.body.maintenance.lastRun.trigger, 'manual')
+    assert.equal(st.body.activity.handoff.sessionId, 'session-rt04')
+
     // 记忆库确有新写入
     const { listFilesRecursive } = await import('../packages/vault/lib/vault-host.js')
-    const memoryFiles = listFilesRecursive(h.memory).filter((file) => file.includes('pre-handoff-auto-memory') || file.endsWith('.md'))
+    const memoryFiles = listFilesRecursive(h.memory).filter((file) => file.includes('manual-consolidate-memory') || file.endsWith('.md'))
     assert.ok(memoryFiles.length > 0)
   } finally {
     h.restore()

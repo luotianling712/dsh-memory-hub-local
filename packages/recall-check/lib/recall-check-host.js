@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { assistantTextFromMessage, assistantTextsFromEvents, compare } from 'dsh-memory-hub-core/extract'
 import { recordRecallReminder } from 'dsh-memory-hub-core/recall-usage'
-import { onHubRuntimeEvent } from 'dsh-memory-hub-core/runtime'
+import { onHubRuntimeEvent, recordHubRuntimeActivity } from 'dsh-memory-hub-core/runtime'
 
 /**
  * 插件配置。默认值写在这里，用户经 profile patch 按 id 整表覆盖。
@@ -229,16 +229,26 @@ export function apply(ctx, config = {}) {
 			const result = checkSession(session, cfg, textsFor(session))
 			if (result.missing.length === 0) {
 				reportedBySession.delete(session.id)
+				try { recordHubRuntimeActivity(cfg.runtime, 'recall', { sessionId: session.id, reason, missing: 0, fresh: 0, injected: false }) } catch {}
 				return
 			}
 			const reported = reportedBySession.get(session.id) ?? new Set()
 			const fresh = settingFlag('recallDedupe', cfg.dedupe) ? result.missing.filter((m) => !reported.has(m.token)) : result.missing
-			if (fresh.length === 0) return
+			if (fresh.length === 0) {
+				try { recordHubRuntimeActivity(cfg.runtime, 'recall', { sessionId: session.id, reason, missing: result.missing.length, fresh: 0, injected: false }) } catch {}
+				return
+			}
 			const report = renderReport(result, reportLimit())
 			writeReport(session.id, report)
 			for (const m of fresh) reported.add(m.token)
 			reportedBySession.set(session.id, reported)
-			if (!settingFlag('recallInjectReminder', cfg.injectReminder)) return
+			const injectReminder = settingFlag('recallInjectReminder', cfg.injectReminder)
+			try {
+				recordHubRuntimeActivity(cfg.runtime, 'recall', {
+					sessionId: session.id, reason, missing: result.missing.length, fresh: fresh.length, injected: injectReminder === true,
+				})
+			} catch {}
+			if (!injectReminder) return
 			const list = fresh
 				.slice(0, 8)
 				.map((m) => `\`${m.token}\``)

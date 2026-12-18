@@ -156,6 +156,8 @@ export interface ConsolidationRun {
   outcome: typeof CONSOLIDATION_OUTCOMES[number]
   candidates: number
   written: number
+  /** v2.1.0：触发方式（manual = memory_consolidate 显式触发；disposed = 旧兜底；缺省 = 旧审计记录）。 */
+  trigger?: 'manual' | 'disposed'
 }
 
 function isAuditTime(value: unknown): value is number {
@@ -187,7 +189,8 @@ export async function readAuditLog(rootDir: string): Promise<{ injections: Audit
           && typeof run.candidates === 'number' && Number.isSafeInteger(run.candidates) && run.candidates >= 0
           && typeof run.written === 'number' && Number.isSafeInteger(run.written) && run.written >= 0 && run.written <= run.candidates) {
           consolidation.push({ kind: run.kind, ts: run.ts, cwd: run.cwd, sessionId: run.sessionId,
-            outcome: run.outcome, candidates: run.candidates, written: run.written })
+            outcome: run.outcome, candidates: run.candidates, written: run.written,
+            ...(run.trigger === 'manual' || run.trigger === 'disposed' ? { trigger: run.trigger } : {}) })
         }
         continue
       }
