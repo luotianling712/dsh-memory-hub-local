@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { assistantTextFromMessage, assistantTextsFromEvents, compare } from 'dsh-memory-hub-core/extract'
 import { recordRecallReminder } from 'dsh-memory-hub-core/recall-usage'
 import { onHubRuntimeEvent, recordHubRuntimeActivity } from 'dsh-memory-hub-core/runtime'
+import { isLoopbackRequest, parseUrl, readJsonBody, writeJson } from 'dsh-memory-hub-core/http-guards'
 
 /**
  * 插件配置。默认值写在这里，用户经 profile patch 按 id 整表覆盖。
@@ -112,6 +113,15 @@ const REPORT_SCOPE_NOTE = [
 
 const CONCLUSION_REVIEW_HINT = '注意：本检查只做技术断言词（文件名、路径、接口名等）的词面覆盖，不是全面价值判断；候选为空或只是现场文件名，不等于本轮没有值得记的结论。请同时回看整轮：有无值得长期保留的决策、方法/流程、边界条件、教训、验证数据或偏好？有则用 memory_write 或 note_write 记下（笔记索引自动生成，无需手登记 note-index）。'
 
+/**
+ * v2.7.0：「结束即可见」提示。turn/end 自检发现新候选时，宿主把一条提示留在内存里，
+ * 客户端每 2 秒轮询取走并显示；不写会话日志、不启动新 step（next-step 提醒仍照旧注入）。
+ */
+const NOTICE_ROUTE = '/api/memory-hub/recall-notice'
+const REPORT_ROUTE = '/api/memory-hub/recall-notice/report'
+const NOTICE_TTL_MS = 10 * 60 * 1000
+const NOTICE_MAX = 50
+
 /** 把结果渲染成人可读的 Markdown */
 export function renderReport(result, limit) {
 	const lines = []
@@ -172,6 +182,26 @@ export function apply(ctx, config = {}) {
 		return typeof v === 'boolean' ? v : fallback
 	}
 
+	/**
+	 * v2.7.0：会话 id → 最近一条待界面展示的自检提示（仅内存）。turn/end 自检有「新候选」时写入；
+	 * 客户端轮询 GET 拿到后展示，并 POST {action:'consume', id} 确认；10 分钟未被取走自动过期。
+	 */
+	const pendingNotices = new Map()
+	const pruneNotices = () => {
+		const now = Date.now()
+		for (const [sid, notice] of pendingNotices) {
+			if (now - notice.createdAt > NOTICE_TTL_MS) pendingNotices.delete(sid)
+		}
+	}
+	const rememberNotice = (sessionId, detail) => {
+		pruneNotices()
+		pendingNotices.set(sessionId, { id: randomUUID(), sessionId, createdAt: Date.now(), ...detail })
+		while (pendingNotices.size > NOTICE_MAX) {
+			const oldest = pendingNotices.keys().next().value
+			pendingNotices.delete(oldest)
+		}
+	}
+
 	/** 每个会话累计的助手正文，供后续轮次增量使用 */
 	const textsBySession = new Map()
 	/** 已经用日志补全过历史的会话 */
@@ -229,6 +259,62 @@ export function apply(ctx, config = {}) {
 	ctx.tools.register(tool)
 
 	/**
+	 * v2.7.0：turn/end 自检的「结束即可见」投递。客户端（记忆中枢的统一界面外壳）
+	 * 在既有的 2 秒轮询里顺带 GET 这里取待展示提示，展示后 POST consume 确认；
+	 * 报告正文另走只读的 REPORT_ROUTE。仅本机 loopback 可读；不写会话日志、不启动新 step。
+	 */
+	const noticeRoute = (req, res) => {
+		void (async () => {
+			try {
+				if (!isLoopbackRequest(req)) return writeJson(res, 403, { ok: false, error: 'loopback only' })
+				if (req.method === 'GET') {
+					pruneNotices()
+					return writeJson(res, 200, { ok: true, notices: [...pendingNotices.values()] })
+				}
+				if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: 'method not allowed' })
+				const contentType = String(req.headers?.['content-type'] ?? '').split(';')[0].trim().toLowerCase()
+				if (contentType !== 'application/json') return writeJson(res, 415, { ok: false, error: 'content-type application/json required' })
+				const parsed = await readJsonBody(req)
+				if (!parsed.ok) return writeJson(res, 400, { ok: false, error: parsed.error })
+				const body = parsed.body
+				if (!body || body.action !== 'consume') return writeJson(res, 400, { ok: false, error: 'unsupported request' })
+				pruneNotices()
+				const target = [...pendingNotices.values()].find((n) => n.id === body.id)
+				if (target) pendingNotices.delete(target.sessionId)
+				return writeJson(res, 200, { ok: true, consumed: Boolean(target) })
+			} catch (error) {
+				return writeJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+			}
+		})()
+	}
+	const reportRoute = (req, res) => {
+		try {
+			if (!isLoopbackRequest(req)) return writeJson(res, 403, { ok: false, error: 'loopback only' })
+			if (req.method !== 'GET') return writeJson(res, 405, { ok: false, error: 'method not allowed' })
+			const url = parseUrl(req, REPORT_ROUTE)
+			const sessionId = url.searchParams.get('sessionId') ?? ''
+			if (!/^[A-Za-z0-9._-]+$/.test(sessionId) || sessionId.includes('..')) {
+				return writeJson(res, 400, { ok: false, error: 'invalid sessionId' })
+			}
+			const file = join(reportDir(), `${sessionId}.md`)
+			if (!existsSync(file)) return writeJson(res, 404, { ok: false, error: 'report not found' })
+			return writeJson(res, 200, { ok: true, sessionId, report: readFileSync(file, 'utf8') })
+		} catch (error) {
+			return writeJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+		}
+	}
+	if (typeof ctx.webServer?.register === 'function') {
+		ctx.effect(
+			() => ctx.webServer.register({ kind: 'exact', path: NOTICE_ROUTE, handler: noticeRoute }),
+			'dsh-memory-hub: recall notice route',
+		)
+		ctx.effect(
+			() => ctx.webServer.register({ kind: 'exact', path: REPORT_ROUTE, handler: reportRoute }),
+			'dsh-memory-hub: recall report route',
+		)
+	}
+
+	/**
 	 * `turn/end` 是会话事件（SessionEventMap），不是 ctx.on 的宿主事件；
 	 * 必须经 `session/event` 订阅。用 turn/end 而不是 agent/disposed：
 	 * 后者触发时 agent 正在销毁，依赖它的调用会被中断——`dsh-auto-memory`
@@ -257,6 +343,16 @@ export function apply(ctx, config = {}) {
 			writeReport(session.id, report)
 			for (const m of fresh) reported.add(m.token)
 			reportedBySession.set(session.id, reported)
+			// v2.7.0：turn/end 自检有「新候选」时留一条界面提示——不管下一轮 step 来不来，界面都能立刻看到；
+			// 是否向下一轮注入提醒仍由 recallInjectReminder 单独控制。
+			if (reason === 'turn/end') {
+				rememberNotice(session.id, {
+					reason,
+					missing: result.missing.length,
+					fresh: fresh.length,
+					tokens: fresh.slice(0, 8).map((m) => m.token),
+				})
+			}
 			const injectReminder = settingFlag('recallInjectReminder', cfg.injectReminder)
 			try {
 				recordHubRuntimeActivity(cfg.runtime, 'recall', {

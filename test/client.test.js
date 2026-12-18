@@ -171,8 +171,27 @@ test('轮询到待打开的交接会话时调用 uiWorkspace.openSession 并确�
   for (const fn of intervalFns) await fn()
   await new Promise((resolve) => setTimeout(resolve, 0))
   assert.deepEqual(opened, ['session-new-9'])
-  assert.equal(fetched.length, 2)
+  // v2.7.0：同一轮询里先顺带取 recall-notice 提示，再走原有的 handoff 取/消费
+  assert.equal(fetched.length, 3)
+  assert.equal(fetched[0].url, '/api/memory-hub/recall-notice')
   assert.equal(fetched[0].method, 'GET')
-  assert.equal(fetched[1].method, 'POST')
-  assert.match(fetched[1].body, /consume/)
+  assert.equal(fetched[1].url, '/api/memory-hub/handoff')
+  assert.equal(fetched[1].method, 'GET')
+  assert.equal(fetched[2].method, 'POST')
+  assert.match(fetched[2].body, /consume/)
+})
+
+test('v2.7.0：注册 conversation.input.overlay 自检提示槽位，复用既有轮询与官方 primitives', () => {
+  assert.ok(tailSource.includes("'/api/memory-hub/recall-notice'"), '应请求提示路由')
+  assert.ok(tailSource.includes("'/api/memory-hub/recall-notice/report'"), '应请求报告路由')
+  assert.ok(tailSource.includes("ctx.slots.inject('conversation.input.overlay'"), '应注册会话内浮层槽位')
+  assert.ok(tailSource.includes("id: 'memory-hub-recall-notice'"), '槽位 id 应固定')
+  assert.ok(tailSource.includes("require('@deepseek-ai/dsh-client-ui-primitives/client')"), '应复用官方 primitives（Toast/Modal）')
+  assert.ok(tailSource.includes('function RecallNoticeOverlay('), '应有提示浮层组件')
+  for (const key of ['recallToastText', 'recallToastView', 'recallReportTitle', 'recallReportLoading', 'recallReportFailed', 'recallReportClose']) {
+    assert.ok(tailSource.includes(key + ':'), '缺少文案键 ' + key)
+  }
+  // 压缩后的产物里也应保留槽位注册与轮询接线（不只是可读源码里改了）
+  assert.ok(source.includes('memory-hub-recall-notice'), 'client.js 应包含槽位 id')
+  assert.ok(source.includes('/api/memory-hub/recall-notice'), 'client.js 应包含提示路由')
 })

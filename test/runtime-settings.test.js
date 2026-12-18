@@ -74,12 +74,12 @@ async function waitFor(predicate, timeoutMs = 2000) {
   return undefined
 }
 
-async function callRoute(route, { method = 'GET', url, body, contentType } = {}) {
+async function callRoute(route, { method = 'GET', url, body, contentType, headers, remoteAddress } = {}) {
   const req = {
     method,
     url: url ?? route.path,
-    headers: { host: '127.0.0.1:11878', ...(contentType ? { 'content-type': contentType } : {}) },
-    socket: { remoteAddress: '127.0.0.1' },
+    headers: { host: '127.0.0.1:11878', ...(contentType ? { 'content-type': contentType } : {}), ...(headers ?? {}) },
+    socket: { remoteAddress: remoteAddress ?? '127.0.0.1' },
   }
   if (body !== undefined) {
     req[Symbol.asyncIterator] = async function* () {
@@ -780,4 +780,92 @@ test('v2.6.2：零候选报告也声明只是词面覆盖，并提醒做结论�
   assert.match(text, /不等于本轮没有值得记录的结论/)
   assert.match(text, /决策、方法\/流程、边界条件、教训、验证数据或偏好/)
   assert.doesNotMatch(text, /手登记 note-index|同轮登记 note-index/)
+})
+
+test('v2.7.0：turn/end 自检结果留给界面（结束即可见）；提示路由仅本机、可消费、报告可读', async () => {
+  const injected = []
+  const h = await mount({}, { agents: { get: () => ({ inject: (message) => injected.push(message) }) } })
+  try {
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = [{
+      type: 'assistant/message',
+      seq: 1,
+      time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '这套取数流程必须走 `frobnicateWidget(42)`，否则会漏项。' }] } },
+    }]
+    const session = { id: 'session-rt05', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(session, { type, seq: 9, time: Date.now(), data })
+    }
+    const noticeRoute = h.routes.find((r) => r.path === '/api/memory-hub/recall-notice')
+    const reportRoute = h.routes.find((r) => r.path === '/api/memory-hub/recall-notice/report')
+    assert.ok(noticeRoute && reportRoute, '应注册提示路由与报告路由')
+
+    const empty = await callRoute(noticeRoute)
+    assert.equal(empty.status, 200)
+    assert.equal(empty.body.ok, true)
+    assert.deepEqual(empty.body.notices, [])
+
+    // 关掉 next-step 注入也仍给界面提示（界面提示不依赖下一轮 step）；但不注入提醒
+    const settingsRoute = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+    const off = await callRoute(settingsRoute, { method: 'POST', body: { patch: { recallInjectReminder: false } } })
+    assert.equal(off.status, 200)
+    emit('turn/end')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(injected.length, 0, 'injectReminder=false 时仍不注入下一轮提醒')
+
+    const got = await callRoute(noticeRoute)
+    assert.equal(got.status, 200)
+    assert.equal(got.body.notices.length, 1)
+    const notice = got.body.notices[0]
+    assert.equal(notice.sessionId, 'session-rt05')
+    assert.equal(notice.reason, 'turn/end')
+    assert.equal(notice.missing, 1)
+    assert.equal(notice.fresh, 1)
+    assert.deepEqual(notice.tokens, ['frobnicateWidget(42)'])
+    assert.equal(typeof notice.id, 'string')
+    assert.ok(notice.id.length > 0)
+
+    // 报告可读；非法/不存在的 sessionId 被拒
+    const rep = await callRoute(reportRoute, { url: '/api/memory-hub/recall-notice/report?sessionId=session-rt05' })
+    assert.equal(rep.status, 200)
+    assert.match(rep.body.report, /frobnicateWidget/)
+    const bad = await callRoute(reportRoute, { url: '/api/memory-hub/recall-notice/report?sessionId=' + encodeURIComponent('../x') })
+    assert.equal(bad.status, 400)
+    const missing = await callRoute(reportRoute, { url: '/api/memory-hub/recall-notice/report?sessionId=session-none' })
+    assert.equal(missing.status, 404)
+
+    // 仅本机：非 loopback 地址、跨站请求被拒；POST 必须 application/json
+    assert.equal((await callRoute(noticeRoute, { remoteAddress: '10.0.0.5' })).status, 403)
+    assert.equal((await callRoute(noticeRoute, { headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
+    assert.equal((await callRoute(noticeRoute, { method: 'POST', body: { action: 'consume', id: notice.id } })).status, 415)
+
+    // 消费后不再返回；重复消费幂等 consumed=false
+    const consumed = await callRoute(noticeRoute, {
+      method: 'POST', contentType: 'application/json', body: { action: 'consume', id: notice.id },
+    })
+    assert.equal(consumed.status, 200)
+    assert.equal(consumed.body.consumed, true)
+    assert.equal((await callRoute(noticeRoute)).body.notices.length, 0)
+    const again = await callRoute(noticeRoute, {
+      method: 'POST', contentType: 'application/json', body: { action: 'consume', id: notice.id },
+    })
+    assert.equal(again.body.consumed, false)
+
+    // compaction 时点不产生界面提示；turn/end 的新候选会生成一条新的提示
+    emit('assistant/message', { message: { content: [{ type: 'text', text: '另一条必须走 `quuxifyGizmo(99)` 才能取到结果。' }] } })
+    emit('compaction/summary', { summary: [] })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.equal((await callRoute(noticeRoute)).body.notices.length, 0)
+    emit('assistant/message', { message: { content: [{ type: 'text', text: '最后一步必须走 `zapWidget(7)` 才能完成。' }] } })
+    emit('turn/end')
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const latest = await callRoute(noticeRoute)
+    assert.equal(latest.body.notices.length, 1)
+    assert.deepEqual(latest.body.notices[0].tokens, ['zapWidget(7)'])
+  } finally {
+    h.restore()
+  }
 })

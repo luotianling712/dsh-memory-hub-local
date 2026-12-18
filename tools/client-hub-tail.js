@@ -235,6 +235,12 @@
       aboutLocalTitle: '本地新增内容',
       aboutLocalBody: '记忆自检（recall_check）、自动会话交接（handoff_now 与阈值触发）、会话历史检索（session_history_*，基于宿主 sessionQuery）、压缩时点与自动交接前自检提醒、AGENTS.md 指令文件编辑以及本插件的统一界面外壳为本地新增，不来自上述第三方包。',
       aboutLicense: '完整版权与许可文本随包附带于 THIRD-PARTY-NOTICES.md 与 LICENSE。',
+      recallToastText: '记忆自检：发现 {missing} 条未记录的技术断言候选，其中 {fresh} 条是新候选。报告已生成。',
+      recallToastView: '查看报告',
+      recallReportTitle: '记忆自检报告',
+      recallReportLoading: '正在读取报告…',
+      recallReportFailed: '读取报告失败。',
+      recallReportClose: '关闭',
     }
 
     const HUB_EN = {
@@ -453,6 +459,12 @@
       aboutLocalTitle: 'Local additions',
       aboutLocalBody: 'Recall self-check (recall_check), automatic session handoff (handoff_now and threshold triggers), session history search (session_history_*, backed by the host sessionQuery), compaction-point and pre-handoff self-check reminders, AGENTS.md instruction editing, and the unified UI shell of this plugin are local additions, not derived from the third-party packages above.',
       aboutLicense: 'Full copyright and license texts ship with the package in THIRD-PARTY-NOTICES.md and LICENSE.',
+      recallToastText: 'Recall check: {missing} unrecorded technical-claim candidates were found, {fresh} of them new. Report generated.',
+      recallToastView: 'View report',
+      recallReportTitle: 'Recall check report',
+      recallReportLoading: 'Loading report…',
+      recallReportFailed: 'Could not load the report.',
+      recallReportClose: 'Close',
     }
 
     // 共享的“打开统一面板并定位标签”通道：笔记/设置里的跳转经过这里；
@@ -1956,6 +1968,116 @@
       )
     }
 
+    // ---------------------------------------------------------------------------
+    // v2.7.0：「结束即可见」——turn/end 自检后由宿主暂存一条提示，客户端在既有 2 秒轮询里顺带取回；
+    // 当前会话的 composer 浮层（conversation.input.overlay 槽位）用官方 primitives 的 Toast 显示，
+    // 点「查看报告」用官方 Modal 展示宿主返回的报告正文（不启动新的 step，不写会话日志）。
+    // ---------------------------------------------------------------------------
+    const RECALL_NOTICE_API = '/api/memory-hub/recall-notice'
+    const RECALL_REPORT_API = '/api/memory-hub/recall-notice/report'
+    const RECALL_TOAST_HOLD_MS = 8000
+    const recallNoticeStore = { notices: [], listeners: new Set() }
+    const shownRecallNoticeIds = new Set()
+
+    function setRecallNotices(list) {
+      recallNoticeStore.notices = Array.isArray(list) ? list : []
+      for (const listener of [...recallNoticeStore.listeners]) {
+        try { listener() } catch {}
+      }
+    }
+
+    function subscribeRecallNotices(listener) {
+      recallNoticeStore.listeners.add(listener)
+      return () => { recallNoticeStore.listeners.delete(listener) }
+    }
+
+    function useRecallNotices() {
+      const [, bump] = React.useState(0)
+      React.useEffect(() => subscribeRecallNotices(() => bump((n) => n + 1)), [])
+      return recallNoticeStore.notices
+    }
+
+    function RecallNoticeOverlay(props) {
+      const sessionId = props && typeof props.sessionId === 'string' ? props.sessionId : ''
+      const t = props && typeof props.t === 'function' ? props.t : (key) => key
+      const notices = useRecallNotices()
+      const [active, setActive] = React.useState(null)
+      const [reportView, setReportView] = React.useState(null)
+      const [card, setCard] = React.useState(null)
+      const probe = React.useCallback((node) => {
+        setCard(node && typeof node.closest === 'function' ? node.closest('[data-composer-card]') : null)
+      }, [])
+      const primitives = React.useMemo(() => require('@deepseek-ai/dsh-client-ui-primitives/client'), [])
+
+      // 只展示属于本会话、且本次页面生命周期内还没展示过的提示；展示即向宿主确认消费。
+      React.useEffect(() => {
+        if (active !== null || sessionId === '') return
+        const next = notices.find((n) => n && n.sessionId === sessionId && !shownRecallNoticeIds.has(n.id))
+        if (!next) return
+        shownRecallNoticeIds.add(next.id)
+        setActive(next)
+        fetch(RECALL_NOTICE_API, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ action: 'consume', id: next.id }),
+        }).catch(() => {})
+      }, [notices, sessionId, active])
+
+      const openReport = (notice) => {
+        setReportView({ loading: true, text: '', error: false })
+        fetch(RECALL_REPORT_API + '?sessionId=' + encodeURIComponent(notice.sessionId), {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        })
+          .then((res) => { if (!res || !res.ok) throw new Error('HTTP'); return res.json() })
+          .then((data) => setReportView(
+            data && data.ok
+              ? { loading: false, text: String(data.report || ''), error: false }
+              : { loading: false, text: '', error: true },
+          ))
+          .catch(() => setReportView({ loading: false, text: '', error: true }))
+      }
+
+      let toast = null
+      if (active !== null && primitives && primitives.Toast) {
+        const text = t('recallToastText')
+          .replace('{missing}', String(active.missing ?? 0))
+          .replace('{fresh}', String(active.fresh ?? 0))
+        toast = createEl(primitives.Toast, {
+          key: active.id,
+          text,
+          anchor: card,
+          holdMs: RECALL_TOAST_HOLD_MS,
+          actions: [{ label: t('recallToastView'), prefix: ' ', onClick: () => openReport(active) }],
+          onDone: () => setActive((cur) => (cur && cur.id === active.id ? null : cur)),
+        })
+      }
+
+      let modal = null
+      if (reportView !== null && primitives && primitives.Modal) {
+        const body = reportView.loading
+          ? createEl('p', { className: 'mh-muted' }, t('recallReportLoading'))
+          : reportView.error
+            ? createEl('p', { className: 'mh-error' }, t('recallReportFailed'))
+            : createEl('pre', { className: 'mh-doc', style: { maxHeight: '52vh', margin: 0 } }, reportView.text)
+        modal = createEl(primitives.Modal, {
+          open: true,
+          onClose: () => setReportView(null),
+          title: t('recallReportTitle'),
+          closeLabel: t('recallReportClose'),
+        }, createEl('div', null, body))
+      }
+
+      return createEl(
+        React.Fragment,
+        null,
+        createEl('span', { ref: probe, hidden: true }),
+        toast,
+        modal,
+      )
+    }
+
     function registerMemoryHub(ctx) {
       ctx.effect(() => ctx.locale.register(HUB_NS, { zh: HUB_ZH, en: HUB_EN }), 'dsh-memory-hub: dictionaries')
       ctx.effect(injectHubCss, 'dsh-memory-hub: styles')
@@ -1985,15 +2107,32 @@
         label: () => t('panel'),
         locale: HUB_NS,
       }, HubPanelIcon))
+      // v2.7.0：当前会话的 composer 浮层里显示 turn/end 自检提示（每会话各自一份实例）。
+      ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
+        name: 'conversation.input.overlay',
+        id: 'memory-hub-recall-notice',
+        order: 8,
+        locale: HUB_NS,
+      }, RecallNoticeOverlay))
     }
 
     function startAutoHandoffWatch(ctx) {
       if (typeof fetch !== 'function' || typeof setInterval !== 'function') return
       let busy = false
+      // v2.7.0：在既有的 2 秒轮询里顺带取回 turn/end 自检的「结束即可见」提示（零新定时器）。
+      const pollRecallNotices = async () => {
+        try {
+          const res = await fetch(RECALL_NOTICE_API, { credentials: 'same-origin', cache: 'no-store' })
+          if (!res || !res.ok) return
+          const data = await res.json()
+          if (data && data.ok) setRecallNotices(data.notices)
+        } catch {}
+      }
       const tick = async () => {
         if (busy) return
         busy = true
         try {
+          await pollRecallNotices()
           const res = await fetch('/api/memory-hub/handoff', { credentials: 'same-origin', cache: 'no-store' })
           if (!res || !res.ok) return
           const data = await res.json()

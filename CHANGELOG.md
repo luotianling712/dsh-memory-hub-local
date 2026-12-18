@@ -3,6 +3,17 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.7.0 — 2026-12-18
+
+**一般版本更新（「结束即可见」自检提示：turn/end 送达修复）**：
+
+- 起因（用户要求，按 SCORING §3 例外）：v2.6.1 起 `turn/end` 自检默认跑，但提醒走 `agent.inject()` → next-step 队列；会话就地结束、没有下一个 step 时，提醒既不进模型上下文也不在界面显示（排查 `RECALL-CHECK-DELIVERY-20261218.md`）。按方案 1「结束即可见的提示」修复。
+- 宿主（`packages/recall-check/lib/recall-check-host.js`）：`selfCheck` 在 `turn/end` 且 `fresh.length>0` 时把 `{id, sessionId, createdAt, reason, missing, fresh, tokens[≤8]}` 记入内存 `pendingNotices`（每会话最新 1 条、10 分钟 TTL、最多 50 条）；`compaction`/`handoff` 不记。新增 loopback-only 路由：`GET/POST /api/memory-hub/recall-notice`（GET 列提示；POST 仅 `application/json` 的 `{action:'consume', id}` 幂等消费）与 `GET /api/memory-hub/recall-notice/report?sessionId=…`（sessionId 白名单、读当次报告正文）。不写会话日志、不启动新 step、无新设置/依赖/LLM 调用；`recallInjectReminder` 仍只控制注入，next-step 提醒/去重不变。
+- 客户端（`tools/client-hub-tail.js` → 重建 `client.js` 349,779 B）：在既有 2 秒轮询里顺带取 `recall-notice`（不新增定时器）；在会话级 `conversation.input.overlay` 槽位注册 `memory-hub-recall-notice`（order 8、locale `dsh-memory-hub`），用官方 `@deepseek-ai/dsh-client-ui-primitives/client` 的 `Toast`（holdMs 8000、锚定 composer 卡）显示「发现 N 条未记录的技术断言候选，其中 M 条是新候选」+「查看报告」；点开用官方 `Modal` 展示报告正文；展示即 POST consume，同一页面生命周期不重复弹。中英文案各 6 键。
+- 测试：`test/runtime-settings.test.js` 新增 v2.7.0 宿主用例（生成/消费/幂等/403 外部地址与跨站/415/400 非法 sessionId/404 不存在/compaction 不提示/新候选再生成、`recallInjectReminder=false` 仍提示但不注入）；`test/client.test.js` 轮询断言改 3 次 fetch 并新增槽位/文案/压缩产物断言。**自有 132/132**、vendor 30 files/299 tests、补丁锚点全过、`memory-lint` 0 error。
+- **评分（SCORING v1.3）**：W=2（中修，动工前登记）；v2.6.2→v2.7.0 总分 **80.55→81.05（Δ+0.50）**；准确性 9.5→9.5（不重复加分：只交付到用户眼前，模型 next-step 注入仍等下一 step；未做浏览器 E2E）、成本 6.0→6.0（包 +3,041 B、每 2 秒 +1 次本机 GET，无新增上下文 token）、便利 9.0→9.5，其余持平；ROI **0.25 分/点**。G1–G7 全过 → `publishable=true, meaningful=false` → **收尾性提升**（用户明确要求，按 §3 例外发布；停止继续自动启动下一项功能候选）。详见 `REVIEW-20261218-v2.7.0.md`、`scores/v2.7.0.json`。
+- 在线：热升级 install_bundle `applied` → `include:memory-hub` false→true 重挂 → status `version=installedVersion=2.7.0, restartRequired=false`、8/8 loaded、`GET /api/memory-hub/recall-notice` 200。
+
 ## 2.6.2 — 2026-12-18
 
 **修订号（自检范围澄清 + 结论复盘提示；修复「没候选=没值得记」的误判）**：

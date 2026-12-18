@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-hub-auto-handoff",
-  "version": "2.6.2",
+  "version": "2.7.0",
   "private": true,
   "description": "Writes a handoff note and switches to a new session when context pressure reaches the threshold: handoff_now tool, /api/memory-hub/handoff routes and handoff configuration API.",
   "type": "module",
@@ -27,7 +27,7 @@
     }
   },
   "dependencies": {
-    "dsh-memory-hub-core": "2.6.2"
+    "dsh-memory-hub-core": "2.7.0"
   },
   "bundleDependencies": [
     "dsh-memory-hub-core"
