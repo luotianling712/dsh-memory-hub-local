@@ -3,6 +3,15 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.3.0 — 2026-12-18
+
+**一般版本更新（备份覆盖扩展）**：用户自建 skill 层（`$DSH_HOME/skills`）纳入数据保险库 core。默认 `backup.full=false` 的快照现在同时包含 memory / notes / instructions / **skills**；`full=true` 时 skills 仍只归 `skills` 数据集，不再重复进 `home-extra`。此前 skill 只在 `full=true` 的 `home-extra` 里被顺带备份，默认配置下不在保险库中。
+
+- **保险库**：`packages/vault/lib/vault-host.js` 在 core datasets 增加 `{ id:'skills', kind:'dir', root: join(dshHome,'skills') }`；`coveredTop` 加 `skills` 防 full 重复；`skillsDir` 加入 `status()` 与返回对象并递归 `watch`（读写 skill 触发 change 快照）；自动恢复在 skills 目录缺失/为空时随 core 恢复，已有的不覆盖；手动恢复默认 core 范围现为 memory/notes/instructions/skills，`scope='all'` 不变。
+- **测试**：`test/vault.test.js` 新增「v2.3.0：用户 skill 层纳入 core 快照（full=false 也备份；full=true 时 home-extra 不重复）」；自动恢复、full=true 全覆盖、默认 `backup.full=false` core 三个用例补充 skills 断言。自有 `node --test "test/*.test.js"` **122/122**；vendor 298/298；`check-vendor-patches` 全过。
+- **文档**：README 数据保险库（core 定义、触发、自动恢复、测试基线、版本说明）、`docs/PACKAGES.md` 追加 v2.3.0 节；根 `package.json` 与 9 个子包版本升到 2.3.0（子包对 core 依赖同步）；git tag `v2.3.0`。
+- **发布物**：`projects/dsh-upgrade-0.3.0/packages/dsh-memory-hub-*-2.3.0.tgz`（10 个）。
+
 ## 2.2.1 — 2026-12-18
 
 **极小更新（默认值调整）**：把此前实际在用的备份保留窗口定为内置默认——`backupHourlyHours` 24 → 6、`backupDailyDays` 7 → 3（`backupIntervalMinutes` 仍为 30；其余 28 个字段默认值不变）。已有的显式覆盖值继续优先，无需迁移。

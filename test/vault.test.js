@@ -229,6 +229,8 @@ test('模拟升级清空：memoryDir 被整个删掉后重启，自动从最新�
     writeFileSync(join(world.memory, 'MEMORY.md'), '- [alpha](alpha.md) — desc\n')
     writeFileSync(join(world.notes, 'n1.md'), '# note original\n')
     writeFileSync(join(world.dshHome, 'AGENTS.md'), '# agents original\n')
+    mkdirSync(join(world.dshHome, 'skills', 'demo-skill'), { recursive: true })
+    writeFileSync(join(world.dshHome, 'skills', 'demo-skill', 'SKILL.md'), '# demo skill original\n')
     const h1 = await mount(world)
     dispose(h1)
     const originalAlpha = readFileSync(join(world.memory, 'alpha.md'), 'utf8')
@@ -236,6 +238,7 @@ test('模拟升级清空：memoryDir 被整个删掉后重启，自动从最新�
     // 模拟安装程序整目录覆盖：memoryDir 消失、$DSH_HOME/AGENTS.md 消失；笔记被用户改过。
     rmSync(world.memory, { recursive: true, force: true })
     rmSync(join(world.dshHome, 'AGENTS.md'), { force: true })
+    rmSync(join(world.dshHome, 'skills'), { recursive: true, force: true })
     writeFileSync(join(world.notes, 'n1.md'), '# note changed later\n')
 
     const h2 = await mount(world)
@@ -243,6 +246,11 @@ test('模拟升级清空：memoryDir 被整个删掉后重启，自动从最新�
       assert.equal(existsSync(join(world.memory, 'alpha.md')), true, 'alpha.md 应被自动恢复')
       assert.equal(readFileSync(join(world.memory, 'alpha.md'), 'utf8'), originalAlpha)
       assert.equal(readFileSync(join(world.dshHome, 'AGENTS.md'), 'utf8'), '# agents original\n', '缺失的全局指令应补回')
+      assert.equal(
+        readFileSync(join(world.dshHome, 'skills', 'demo-skill', 'SKILL.md'), 'utf8'),
+        '# demo skill original\n',
+        '缺失的用户 skill 应随 core 自动恢复',
+      )
       assert.equal(readFileSync(join(world.notes, 'n1.md'), 'utf8'), '# note changed later\n', '已有的笔记不能被旧快照覆盖')
       const get = await callRoute(vaultRoute(h2))
       assert.ok(get.body.lastRestoredAt, '应记录最近一次自动恢复时间')
@@ -251,6 +259,39 @@ test('模拟升级清空：memoryDir 被整个删掉后重启，自动从最新�
     }
   } finally {
     restoreEnv(world)
+  }
+})
+
+test('v2.3.0：用户 skill 层纳入 core 快照（full=false 也备份；full=true 时 home-extra 不重复）', async () => {
+  const world = makeWorld()
+  try {
+    writeMemory(world, 'a', 'x')
+    const sdir = join(world.dshHome, 'skills', 'demo-skill')
+    mkdirSync(join(sdir, 'scripts'), { recursive: true })
+    writeFileSync(join(sdir, 'SKILL.md'), '---\nname: demo-skill\ndescription: demo\n---\n# demo\nBODY\n')
+    writeFileSync(join(sdir, 'scripts', 'run.py'), 'print(1)\n')
+    // full=false 的 core 快照也要带上 skills
+    const v = createVault({ memoryDir: world.memory, notesDir: world.notes, dshHome: world.dshHome, vaultDir: world.vault, pluginVersion: '2.3.0', full: false })
+    v.init()
+    v.takeSnapshot('manual')
+    const ids = snapshotIds(world)
+    assert.equal(ids.length, 1)
+    const m = JSON.parse(readFileSync(join(world.vault, 'snapshots', ids[0], 'manifest.json'), 'utf8'))
+    assert.ok(m.files.some((f) => f.dataset === 'skills' && f.path === 'demo-skill/SKILL.md'), 'SKILL.md 应进 core 快照')
+    assert.ok(m.files.some((f) => f.dataset === 'skills' && f.path === 'demo-skill/scripts/run.py'), 'skill 脚本应进 core 快照')
+    assert.ok(m.datasets.some((d) => d.id === 'skills' && d.fileCount === 2))
+    // full=true 时 skills 仍归 skills 数据集，不重复进 home-extra
+    const vault2 = join(world.root, 'vault-full')
+    const v2 = createVault({ memoryDir: world.memory, notesDir: world.notes, dshHome: world.dshHome, vaultDir: vault2, pluginVersion: '2.3.0', full: true, userDataDir: world.userData })
+    v2.init()
+    v2.takeSnapshot('manual')
+    const id2 = v2.status().latest.id
+    const m2 = JSON.parse(readFileSync(join(vault2, 'snapshots', id2, 'manifest.json'), 'utf8'))
+    assert.ok(m2.files.some((f) => f.dataset === 'skills' && f.path === 'demo-skill/SKILL.md'))
+    assert.equal(m2.files.some((f) => f.dataset === 'home-extra' && f.path.startsWith('skills/')), false, 'home-extra 不应重复收 skills')
+  } finally {
+    restoreEnv(world)
+    rmSync(world.root, { recursive: true, force: true })
   }
 })
 
@@ -542,6 +583,7 @@ test('v0.3.21/0.4.0：full=true 时 DSH_HOME 全覆盖，但凭据/密钥类不�
     put('sample-tool/settings.json', '{}')
     put('sample-tool/cli-probe.log', 'LOG')
     put('channel-pack/checkin.json', '{}')
+    put('skills/foo/SKILL.md', 'SKILL')
     put('.credentials.yaml', 'secret: yes')
     writeFileSync(join(world.dshHome, 'AGENTS.md'), '# agents\n')
     const h = await mount(world)
@@ -554,6 +596,7 @@ test('v0.3.21/0.4.0：full=true 时 DSH_HOME 全覆盖，但凭据/密钥类不�
         'profiles:desktop/settings.json', 'home-extra:data/sample-plugin/config.json',
         'home-extra:sample-tool/settings.json', 'home-extra:channel-pack/checkin.json',
         'instructions:dsh-home-AGENTS.md',
+        'skills:foo/SKILL.md',
       ]) assert.ok(all.includes(want), `缺少 ${want}`)
       for (const bad of ['node_modules', 'cache/c.bin', 'cache.db', 'bin/core.bin', 'cli-probe.log', '.credentials.yaml', 'cordis.patch.yml']) {
         assert.equal(all.some((x) => x.includes(bad)), false, `不应包含 ${bad}`)
@@ -561,6 +604,7 @@ test('v0.3.21/0.4.0：full=true 时 DSH_HOME 全覆盖，但凭据/密钥类不�
       // AGENTS.md 归 instructions 数据集，home-extra 不重复收
       const dup = manifest.files.filter((f) => f.dataset === 'home-extra' && f.path === 'AGENTS.md')
       assert.equal(dup.length, 0)
+      assert.equal(manifest.files.some((f) => f.dataset === 'home-extra' && f.path.startsWith('skills/')), false, 'skills 只归 skills 数据集')
     } finally {
       dispose(h)
     }
@@ -885,13 +929,15 @@ test('v0.3.27/0.4.0：桌面端 userData 进保险库（full=true；跳过 Chrom
 })
 
 
-test('v0.4.0：index 默认 backup.full=false 只备份 core（memory/notes/instructions），系统态目录与凭据不进快照', async () => {
+test('v0.4.0/2.3.0：index 默认 backup.full=false 只备份 core（memory/notes/instructions/skills），系统态目录与凭据不进快照', async () => {
   const world = makeWorld()
   try {
     useWorldEnv(world)
     writeMemory(world, 'core-note', 'CORE')
     writeFileSync(join(world.notes, 'n.md'), '# note\n')
     writeFileSync(join(world.dshHome, 'AGENTS.md'), '# agents\n')
+    mkdirSync(join(world.dshHome, 'skills', 'core-skill'), { recursive: true })
+    writeFileSync(join(world.dshHome, 'skills', 'core-skill', 'SKILL.md'), '---\nname: core-skill\ndescription: x\n---\nBODY\n')
     mkdirSync(join(world.dshHome, 'sessions'), { recursive: true }); writeFileSync(join(world.dshHome, 'sessions', 's.md'), 'S')
     mkdirSync(join(world.dshHome, 'storages'), { recursive: true }); writeFileSync(join(world.dshHome, 'storages', 'x.json'), '{}')
     writeFileSync(join(world.dshHome, '.credentials.yaml'), 'secret: yes')
@@ -900,10 +946,11 @@ test('v0.4.0：index 默认 backup.full=false 只备份 core（memory/notes/inst
     try {
       const ids = snapshotIds(world)
       const manifest = JSON.parse(readFileSync(join(world.vault, 'snapshots', ids[0], 'manifest.json'), 'utf8'))
-      assert.deepEqual(manifest.datasets.map((d) => d.id), ['memory', 'notes', 'instructions'])
+      assert.deepEqual(manifest.datasets.map((d) => d.id), ['memory', 'notes', 'instructions', 'skills'])
       const all = manifest.files.map((f) => f.dataset + ':' + f.path)
       assert.ok(all.some((x) => x.startsWith('memory:') && x.includes('core-note')), 'memory included')
       assert.ok(all.includes('notes:n.md'))
+      assert.ok(all.includes('skills:core-skill/SKILL.md'), 'skills 属于 core，默认也备份')
       assert.equal(all.some((x) => /^(sessions|storages|attachments|profiles|home-extra|desktop-userdata):/.test(x)), false, 'no system datasets by default')
     } finally { dispose(harness) }
   } finally { restoreEnv(world); rmSync(world.root, { recursive: true, force: true }) }

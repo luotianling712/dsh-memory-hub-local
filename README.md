@@ -11,6 +11,7 @@
 `client.js` 用 rolldown 生产压缩（529,793 → 346,687 B，−34.6%）；vendor 上游 vitest 测试桩/契约适配至全部 298 条通过；
 清理本机 profile 中已迁移的旧运行时可调项（只留路径锚点）。详细见 `CHANGELOG.md`。
 **v2.2.1（默认值调整）**：把此前实际在用的备份保留窗口定为内置默认——`backupHourlyHours` 24 → 6、`backupDailyDays` 7 → 3（`backupIntervalMinutes` 仍为 30；其余 28 个字段默认值不变）；热升级时按内置默认指纹重建共享设置句柄，新默认立即生效。详细见 `CHANGELOG.md`。
+**v2.3.0（备份覆盖扩展）**：用户自建 skill 层 `$DSH_HOME/skills` 纳入数据保险库 core（默认 `backup.full=false` 也备份）；`full=true` 时仍只归 `skills` 数据集不重复进 `home-extra`；skill 目录有递归监听，缺失/为空时随 core 自动恢复。详细见 `CHANGELOG.md`。
 
 ## 统一界面
 
@@ -137,17 +138,17 @@ v2.1.0 起交接设置并入统一运行时设置：在记忆中枢「交接」�
 
 - **快照范围**（v0.3.21 起覆盖整个 `DSH_HOME`，排除可重建/缓存/大二进制）：记忆根目录（各作用域桶、`.history` 旧版本、`hub-settings.json` 及其迁移备份/记录）、笔记目录、用户全局 `~/.dsh/AGENTS.md` 与 `~/.agents/AGENTS.md`（存在时）、`sessions/`、`storages/`、`attachments/`、`profiles/`（不含 `node_modules`）、顶层凭据与设置，以及 `DSH_HOME` 下其余非缓存的配置/状态文件。不备份：已单独覆盖的目录（`sessions/`、`storages/`、`attachments/`、`profiles/`）、`cache/`、`plugins/`、任意 `node_modules`、`*.log`、`data/` 下的 `bin/` 与 `cache.db`；`memory` 根级的 `audit.jsonl` / `search-usage.jsonl` 仍不进快照。**v0.3.27 另含 `desktop-userdata`**：桌面端 Electron userData（默认 Windows `%APPDATA%\@deepseek-ai\dsh-desktop`、macOS `~/Library/Application Support/@deepseek-ai/dsh-desktop`、Linux `$XDG_CONFIG_HOME/@deepseek-ai/dsh-desktop`；可用 `backup.userDataDir` 或环境变量 `DSH_DESKTOP_USER_DATA_DIR` 覆盖），备份设置/语言缓存/Cookies/Local Storage/plugin-operations 等小状态，跳过 Chromium 缓存与着色器目录（`Cache*`、`Code Cache*`、`GPUCache*`、`GPUPersistentCache*`、`GrShaderCache*`、`ShaderCache*`、`Dawn*Cache*`、`Shared Dictionary*`）及 `lockfile`、`*-journal`、`Singleton*`；不单独监听，随启动/定时/退出/手动快照带上变化。运行中被 Chromium 独占的文件（如正在使用的 `Cookies`）记入 manifest 的 `optionalSkippedFiles` 与状态 `lastOptionalSkipped`，不让整份快照变成 `complete=false`；`LOCK` 文件直接跳过（v0.3.28）。
 - **快照位置**（v0.3.25 起）：默认在每用户数据目录，与盘符 / DSH_HOME 位置无关——Windows `%LOCALAPPDATA%\dsh-memory-hub\vault\`、macOS `~/Library/Application Support/dsh-memory-hub/vault/`、Linux `$XDG_DATA_HOME/dsh-memory-hub/vault/`（缺省 `~/.local/share`）；都在 DSH 安装目录与 `$DSH_HOME` 之外。可用插件配置 `backup.dir`、环境变量 `DSH_MEMORY_HUB_VAULT_DIR`，或面板「数据保险库」→「存储位置」修改（支持 `~`）；想把保险库放到另一块盘，就在 profile 里显式写 `backup.dir`，升级后想沿用旧目录也可以继续指向它。启动时校验目录：空/相对路径、盘符根、等于或位于记忆库/笔记库/DSH_HOME 内的目录会被拒绝；不可写时状态与面板显示 `lastError` 并停用备份，不静默换位置。换机时把旧保险库目录拷到新机可写位置，在「存储位置」填入该路径即可接管旧快照。
-- **触发**：启动时、记忆/笔记目录变化后 1.5 秒（`fs.watch` 防抖）、每 `backupIntervalMinutes` 分钟（默认 30）以及面板「立即备份」。内容没变不重复写；保留最近 `backupKeep` 份（默认 10）；注入审计流水 `audit.jsonl` / `search-usage.jsonl` 不进快照。
+- **触发**：启动时、记忆/笔记/skills 目录变化后 1.5 秒（`fs.watch` 防抖）、每 `backupIntervalMinutes` 分钟（默认 30）以及面板「立即备份」。内容没变不重复写；保留最近 `backupKeep` 份（默认 10）；注入审计流水 `audit.jsonl` / `search-usage.jsonl` 不进快照。
 - **v0.3.22 补充**：`sessions` / `storages` / `attachments` 也有递归监听（`DSH_HOME` 顶层与 `profiles` 两级为非递归监听），这些非记忆目录的变更最多约每 2 分钟合并成一份 `change` 快照；正常退出时同步补拍 `exit` 快照。快照中的未变文件跨快照用硬链接去重。
 - **读取失败与完整性**：单文件最多重试 3 次；仍失败则写入 `complete:false` + `skippedFiles`（不再静默略过）。`status()` 提供 `lastSuccessAtMs`、`lastComplete`、`lastSkipped` 等字段供面板/接口检查。
-- **自动恢复**：启动时若记忆目录里没有任何 `.md` 且初始化标记 `.memory-hub-vault.json` 不存在（升级清空 / 整目录误删），自动从最新同路径快照恢复。恢复 memory 的全部文件；缺失的全局 AGENTS.md 只补不覆盖已有文件；笔记只在目录完全为空时恢复（不覆盖现有笔记）。用户主动 `memory_delete_all` 后标记仍在，不会自动复活被删记忆。
+- **自动恢复**：启动时若记忆目录里没有任何 `.md` 且初始化标记 `.memory-hub-vault.json` 不存在（升级清空 / 整目录误删），自动从最新同路径快照恢复。恢复 memory 的全部文件；缺失的全局 AGENTS.md 只补不覆盖已有文件；笔记与 skills 只在目录缺失/完全为空时恢复（不覆盖现有笔记与已有 skill）。用户主动 `memory_delete_all` 后标记仍在，不会自动复活被删记忆。
 - **v0.3.22 恢复校验**：自动恢复从最新快照向前挑选第一份校验通过的快照，跳过损坏/不完整的；手动恢复前 `restore` 也会先做逐文件 SHA-256 + contentHash + 完整性校验，不通过就拒绝，绝不拿坏快照覆盖现有数据。
 - **手动**：面板「设置」→「数据保险库」可立即备份、校验最新备份（逐文件重算 SHA-256）、二次确认后从最新备份恢复；手动恢复前先给当前状态拍 `pre-restore` 快照。
 - **HTTP**：`GET /api/memory-hub/vault` 查看状态；`POST` body `{action:'snapshot'|'verify'|'restore'|'set-dir'}`（`set-dir` 带 `dir`，空串回默认），仅 loopback。状态里的 `dirSource` 是 `config|env|default`，`writable` 是探针结果，`dirError` / `lastError` 是目录问题。
 - **快照格式**：`<vault>/snapshots/<id>/manifest.json` + `data/<dataset>/<relpath>`；manifest 里每个文件带 sha256/size 与整份 contentHash，可脱离插件校验。
 - **体验设置**：`backupEnabled`、`backupKeep`、`backupIntervalMinutes` 在数据保险库卡片的「备份设置」里调整。
 
-- **v0.4.0 默认备份范围与排除**：默认（`backup.full=false`）只保 core：记忆根目录（含 `.history`、`hub-settings.json` 及其迁移备份/记录）、笔记库、`$DSH_HOME/AGENTS.md` 与 `~/.agents/AGENTS.md`。系统态数据集（sessions、storages、attachments、profiles、home-extra、desktop-userdata）要显式 `backup.full: true`；full 模式也排除可重建缓存（`session-search.db*`、`dsh-market/catalog-served`）与明文凭据（`.credentials.yaml`、`openai-gateway/api-key`、`video-settings-token`、`cordis.patch.yml`、`Network/Cookies`、`Local State`）。
+- **v0.4.0 默认备份范围与排除（v2.3.0 起 skills 入 core）**：默认（`backup.full=false`）只保 core：记忆根目录（含 `.history`、`hub-settings.json` 及其迁移备份/记录）、笔记库、`$DSH_HOME/AGENTS.md` 与 `~/.agents/AGENTS.md`、`$DSH_HOME/skills`（用户自建 skill 层，v2.3.0 新增）。系统态数据集（sessions、storages、attachments、profiles、home-extra、desktop-userdata）要显式 `backup.full: true`；full 模式下 skills 仍只归 `skills` 数据集、不再重复进 `home-extra`；也排除可重建缓存（`session-search.db*`、`dsh-market/catalog-served`）与明文凭据（`.credentials.yaml`、`openai-gateway/api-key`、`video-settings-token`、`cordis.patch.yml`、`Network/Cookies`、`Local State`）。
 - **保留策略（v0.4.1 可调；v2.2.1 起默认 6h/3d）**：`backupKeep` 是**最近快照的保底份数，不是总数上限**；`backupHourlyHours`（默认 6，0–168，0=关闭）是回看范围：最近多少小时内每小时从已有快照里留最新一份（不是备份间隔，不额外产生快照）；`backupDailyDays`（默认 3，0–90，0=关闭）是每天留最新一份的回看天数；快照产生频率由自动触发与 `backupIntervalMinutes` 定时备份检查间隔决定；最近一份 `pre-restore` 始终受保护。三档叠加后的总份数可能高于 `backupKeep`（默认大约 19 份，实际取决于变化频率）。这三项（后两项在 0.4.1 新增）都在「数据保险库 → 备份设置」里可调。
 
 ## 配置
@@ -208,7 +209,7 @@ npm install                              # 根目录安装工作区链接（9 �
 cd vendor/dsh-auto-memory && npm ci      # 仅首次/升级上游后；node_modules 与 lib 不入库
 cd ../.. && node tools/build-client.mjs  # tsdown 构建 host+client → 组装 client.js → rolldown 生产压缩 → 同步 packages/auto-memory/lib/auto-memory-host.js（SKIP_CLIENT_MINIFY=1 可跳过压缩调试）
 node tools/check-vendor-patches.mjs     # 校验 vendor 源与构建产物的补丁锚点
-node --test "test/*.test.js"            # 本包自有回归测试（v2.2.1 为 121 条，含拆包契约、设置单源/迁移/手动整理/热升级/按需加载/默认值用例）
+node --test "test/*.test.js"            # 本包自有回归测试（v2.3.0 为 122 条，含拆包契约、设置单源/迁移/手动整理/热升级/按需加载/默认值/skills 备份用例）
 cd vendor/dsh-auto-memory && npm test   # vendor 上游 vitest（v2.2.0 起 298/298 全绿：测试 setup 挂真实 hub-settings 句柄，旧 settings.spec 改为当前契约）
 node tools/pack-packages.mjs --out <目录>  # 产出 core + 8 子包 + 整包共 10 个 tgz（另有 --skip-build）
 ```
@@ -219,7 +220,7 @@ node tools/pack-packages.mjs --out <目录>  # 产出 core + 8 子包 + 整包�
 
 ## 版本号规则
 
-版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是上游源码树 + tsdown 真构建，**v2.0.0** 是把 8 个宿主模块拆成独立 npm 包并抽出共享 core，**v2.1.0** 是设置单源 / 配置源统一 / 交接时点撤掉自动整理 LLM 的架构级修复（有自动备份迁移），**v2.2.0** 是收尾优化（按需动态加载、client 压缩、vendor 测试全绿与旧 profile 清理），**v2.2.1** 是把备份保留窗口默认值定为 6h/3d 的极小更新（并修复热升级后默认基线不刷新）。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
+版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是上游源码树 + tsdown 真构建，**v2.0.0** 是把 8 个宿主模块拆成独立 npm 包并抽出共享 core，**v2.1.0** 是设置单源 / 配置源统一 / 交接时点撤掉自动整理 LLM 的架构级修复（有自动备份迁移），**v2.2.0** 是收尾优化（按需动态加载、client 压缩、vendor 测试全绿与旧 profile 清理），**v2.2.1** 是把备份保留窗口默认值定为 6h/3d 的极小更新（并修复热升级后默认基线不刷新），**v2.3.0** 是把用户 skill 层 `$DSH_HOME/skills` 纳入保险库 core 的一般版本更新。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
 
 ## 授权
 

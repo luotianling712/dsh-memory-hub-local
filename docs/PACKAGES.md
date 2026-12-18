@@ -114,3 +114,10 @@
 - **热升级刷新默认基线**：`packages/core/lib/runtime.js` 在运行时条目上记录创建时的 `staticDefaultsFingerprint`；`acquireHubRuntime` 发现旧条目没有该指纹或指纹与当前 `hubSettingsDefaults()` 不一致时，用当前模块的 `createHubSettings` 重建句柄（磁盘覆盖值保留、contributor 默认值重配），标记 `rebuiltForDefaults = true`。修复从 2.2.0 同进程热升级时旧句柄闭包里的 `staticDefaults` 不更新、GET/UI 的 defaults 仍是 24/7 的问题；指纹一致时仍复用同一句柄。
 - **本机状态**：升级 2.2.1 后清空之前的 3 个覆盖（`backupIntervalMinutes:30, backupHourlyHours:6, backupDailyDays:3`）→ 磁盘 `hub-settings.json` = `{}`、30 项来源全为 `default`、生效值仍为 30/6/3。上一节与 CHANGELOG 2.2.0 中「本机只有 backupDailyDays:3 覆盖 / backupHourlyHours 默认 24」的描述已被本节取代。
 - **测试**：自有 121/121（runtime-settings 备份窗口断言改 30/6/3；settings-unification 新增 v2.2.1 热升级默认基线刷新用例）；vendor 298/298；`check-vendor-patches` 全过。
+
+## v2.3.0 用户 skill 层纳入保险库 core
+
+- **背景**：2026-12-18 事故找回用户自建 skill 后，skill 落在 `$DSH_HOME/skills`；v2.2.x 的保险库 core 只有 memory/notes/instructions，`backup.full=false` 下 skills 不在备份里，`full=true` 也只被 `home-extra` 顺带扫到。
+- **实现**：`packages/vault/lib/vault-host.js` 的 `createVault` 新增 core 数据集 `{ id:'skills', kind:'dir', root: join(dshHome,'skills') }`（`dshHome` 非空时恒存在，空目录无文件），`coveredTop` 加 `skills` 避免 full=true 时 `home-extra` 重复；`skillsDir` 加入 `status()` 与返回对象，`applyVault` 对 skills 递归 `watch`（变化触发 change 快照）；自动恢复在 skills 目录缺失/为空时随 core 恢复、已有不覆盖；手动恢复 core 默认范围含 skills，`scope='all'` 语义不变。
+- **测试**：`test/vault.test.js` 新增 v2.3.0 用例；自动恢复、full=true 全覆盖、默认 core 用例补 skills 断言。自有 **122/122**（原 121）；vendor 298/298；`check-vendor-patches` 全过。
+- **版本**：根 `package.json` 与 9 个子包 `2.2.1→2.3.0`（子包对 core 依赖同步）；git tag `v2.3.0`；10 个 `*-2.3.0.tgz` 输出到 `projects/dsh-upgrade-0.3.0/packages/`。

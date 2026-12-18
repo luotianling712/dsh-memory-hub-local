@@ -7,6 +7,7 @@ import { Worker } from 'node:worker_threads'
 //   memory        <memoryDir> 全部（_user、项目桶、.history 旧版本、hub-settings/handoff.json 等）
 //   notes         <notesDir> 全部（记忆中枢笔记；外部目录，正常不会丢）
 //   instructions  $DSH_HOME/AGENTS.md 与 $DSH_AGENTS_HOME/AGENTS.md（用户全局指令）
+//   skills        $DSH_HOME/skills 全部（用户自建 skill 层，v2.3.0 起纳入 core；原来只在 full 的 home-extra 里）
 //   desktop-userdata 桌面端 Electron userData（v0.3.27 起；设置/Cookies/Local Storage 等小状态，Chromium 缓存跳过）
 // 根级 audit.jsonl / search-usage.jsonl 是注入审计流水，不进快照也不影响去重。
 //
@@ -314,11 +315,12 @@ export function createVault(options = {}) {
   const notesDir = typeof options.notesDir === 'string' && options.notesDir !== '' ? resolve(options.notesDir) : ''
   const dshHome = typeof options.dshHome === 'string' && options.dshHome !== '' ? resolve(options.dshHome) : ''
   const userDataDir = typeof options.userDataDir === 'string' && options.userDataDir.trim() !== '' ? resolve(options.userDataDir) : ''
+  const skillsDir = dshHome !== '' ? join(dshHome, 'skills') : ''
   const vaultDir = resolveVaultDir(options.vaultDir, { dshHome, env: options.env, platform: options.platform, homedir: options.homedir })
   const dirSource = vaultDirSource(options.vaultDir, { env: options.env })
   const configuredDir = typeof options.vaultDir === 'string' ? options.vaultDir.trim() : ''
   const pluginVersion = options.pluginVersion ?? '0.0.0'
-  // v0.4.0: 默认只备份 core（memory/notes/instructions）；系统态数据集要显式 full=true。
+  // v0.4.0: 默认只备份 core（memory/notes/instructions）；v2.3.0 起 skills 也属于 core；系统态数据集要显式 full=true。
   const full = options.full !== false
   const hubSettings = options.hubSettings
   const logger = options.logger
@@ -354,6 +356,9 @@ export function createVault(options = {}) {
         { rel: 'agents-home-AGENTS.md', path: join(agentsHome, 'AGENTS.md') },
       ],
     })
+    // v2.3.0：用户自建 skill 层（$DSH_HOME/skills）与记忆/笔记同等重要，纳入 core（full=false 也备份）。
+    // 目录不存在时 listFilesRecursive 返回空，不影响没有 skill 的安装。
+    if (skillsDir !== '') datasets.push({ id: 'skills', kind: 'dir', root: skillsDir })
 
     // v0.4.0：系统态数据集默认不备份，只有 backup.full=true 才加入。
     if (full) {
@@ -370,7 +375,7 @@ export function createVault(options = {}) {
     })
     // home-extra：dshHome 下其余内容（顶层凭据/设置、data 下的插件配置等）。已单独覆盖的目录、
     // cache、plugins（空/占位）、任意 node_modules 与可重建内容（*.log、data 下的 bin/、cache.db）跳过。
-    const coveredTop = new Set(['sessions', 'storages', 'attachments', 'profiles', 'cache', 'plugins'])
+    const coveredTop = new Set(['sessions', 'storages', 'attachments', 'profiles', 'cache', 'plugins', 'skills'])
     try {
       const relMemory = relative(dshHome, memoryDir)
       if (relMemory !== '' && !relMemory.startsWith('..') && !isAbsolute(relMemory)) {
@@ -642,7 +647,7 @@ export function createVault(options = {}) {
 
   /**
    * 从快照恢复文件到当前的数据目录。
-   * auto=true：只自动恢复 memory 数据集；notes 仅在完全空时恢复；instructions 只补缺失的文件。
+   * auto=true：memory 总是恢复；其他 core（notes/skills）仅在目录为空/缺失时恢复；instructions 只补缺失的文件。
    * auto=false：全部数据集按快照覆盖写回（快照里没有的现有文件保留不删），恢复前先给当前状态拍 pre-restore 快照。
    */
   function restore(id, { auto = false, scope = 'all' } = {}) {
@@ -675,7 +680,7 @@ export function createVault(options = {}) {
           skipped += 1
           continue
         }
-        // v0.4.5: 手动恢复默认只动 core（memory/notes/instructions）；系统态要显式 scope='all'。
+        // v0.4.5: 手动恢复默认只动 core（memory/notes/instructions；v2.3.0 起含 skills）；系统态要显式 scope='all'。
         if (!auto && scope !== 'all' && SYSTEM_DATASETS.has(ds.id)) {
           skipped += 1
           continue
@@ -796,6 +801,7 @@ export function createVault(options = {}) {
       dirError: state.dirError,
       memoryDir,
       notesDir: notesDir || null,
+      skillsDir: skillsDir || null,
       userDataDir: userDataDir || null,
       enabled: values.backupEnabled !== false,
       keep: Number.isFinite(Number(values.backupKeep)) ? Number(values.backupKeep) : 10,
@@ -818,6 +824,7 @@ export function createVault(options = {}) {
     userDataDir,
     memoryDir,
     notesDir: notesDir || null,
+    skillsDir: skillsDir || null,
     init,
     takeSnapshot,
     verify,
@@ -1054,6 +1061,7 @@ export function apply(ctx, config = {}) {
   }
   watchDir(vault.memoryDir, true)
   if (vault.notesDir && existsSync(vault.notesDir)) watchDir(vault.notesDir, true)
+  if (vault.skillsDir && existsSync(vault.skillsDir)) watchDir(vault.skillsDir, true)
   // v0.3.22：补会话/状态/附件/profile 变化的低频监听（不递归 profiles/node_modules）。
   if (typeof config.dshHome === 'string' && config.dshHome !== '') {
     for (const name of ['sessions', 'storages', 'attachments']) {
