@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "记忆（持久记忆）",
+    "description": "为 DeepSeek Harness 提供可审计的持久记忆：memory_* 工具、Markdown 记忆库、索引自动带入与自动整理。它是记忆中枢整包的「记忆」标签页宿主实现，整合改造自 dsh-auto-memory（AskTheWay，MIT）。"
+  }
+}

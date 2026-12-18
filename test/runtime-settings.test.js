@@ -6,9 +6,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { apply } from '../index.js'
-import autoMemory from '../lib/auto-memory-host.js'
-import { AUTO_MEMORY_SETTING_KEYS, HUB_SETTING_FIELDS, createHubSettings } from '../lib/hub-settings.js'
-import { readRecallUsage, summarizeRecallUsage } from '../lib/recall-usage.js'
+import autoMemory from '../packages/auto-memory/lib/auto-memory-host.js'
+import { AUTO_MEMORY_SETTING_KEYS, HUB_SETTING_FIELDS, createHubSettings } from 'dsh-memory-hub-core/hub-settings'
+import { readRecallUsage, summarizeRecallUsage } from 'dsh-memory-hub-core/recall-usage'
 
 function fakeCtx(services = {}) {
   const tools = []

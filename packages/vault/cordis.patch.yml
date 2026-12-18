@@ -1,0 +1,7 @@
+# dsh-memory-hub-vault — 可单独安装的 DSH bundle（2.0.0 拆包）。
+# 整包 dsh-memory-hub-local 不走这份 patch：它按 modules.* 直接挂载本包实现；
+# 这份 patch 只用于把本包作为独立插件行安装（id: memory-hub-vault）。
+- insert:
+    - id: memory-hub-vault
+      name: 'dsh-memory-hub-vault'
+      config: {}

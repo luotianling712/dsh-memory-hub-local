@@ -1,0 +1,72 @@
+# 2.0.0 拆包设计：共享 core + 8 个独立 npm 包 + 兼容整包
+
+> 2026-12-18。实现与本文同步；未实现的东西不会写进"已实现"。
+
+## 结论
+
+把宿主侧 8 个常驻子系统从「一个 index.js 里全部 import、复制 lib 文件」改为**共享 core 库 + 8 个各自可独立安装的 npm 包**。
+仓库根包 `dsh-memory-hub-local` 仍保留为整包（一键装全套、单一设置面板、单一 profile 配置入口），它依赖并按 `modules.*` 挂载子包；
+每个子包也能单独打包成 tgz 并经 DSH `plugin_manager` 安装成自己的 bundle 行（独立使用，无统一面板/设置页）。
+
+## 包清单（全部 version 2.0.0，private）
+
+| 目录 | npm 名 | 职责 | 独立安装时的 bundle 行 id |
+|---|---|---|---|
+| `packages/core` | `dsh-memory-hub-core` | 共享库：settings schema/句柄、http 守卫、extract、recall 埋点、session-views、路径解析与运行时注册表；**不是 DSH 插件行** | — |
+| `packages/auto-memory` | `dsh-memory-hub-auto-memory` | 持久记忆（vendor dsh-auto-memory 构建产物 `lib/auto-memory-host.js` + 薄封装 `index.js`） | `memory-hub-auto-memory` |
+| `packages/notes` | `dsh-memory-hub-notes` | 本地 Markdown 笔记（原 `lib/note-host.js`） | `memory-hub-notes` |
+| `packages/recall-check` | `dsh-memory-hub-recall-check` | 记忆自检（原 `lib/recall-check-host.js`） | `memory-hub-recall-check` |
+| `packages/auto-handoff` | `dsh-memory-hub-auto-handoff` | 自动会话交接（原 `lib/auto-handoff-host.js`） | `memory-hub-auto-handoff` |
+| `packages/session-history` | `dsh-memory-hub-session-history` | 会话历史检索（原 `lib/session-history-host.js`） | `memory-hub-session-history` |
+| `packages/session-cleanup` | `dsh-memory-hub-session-cleanup` | 闲置会话清理（原 `lib/session-cleanup-host.js`） | `memory-hub-session-cleanup` |
+| `packages/instructions` | `dsh-memory-hub-instructions` | AGENTS.md 指令编辑（原 `lib/instructions-host.js`） | `memory-hub-instructions` |
+| `packages/vault` | `dsh-memory-hub-vault` | 数据保险库（原 `lib/vault-host.js` + `vault-snapshot-worker.js`） | `memory-hub-vault` |
+| 根 `./` | `dsh-memory-hub-local` | 整包/门面：兼容旧 `id: memory-hub` 的完整 Config、设置路由、client.js 界面；按 `modules.*` 挂载 8 个子包 | `memory-hub`（不变） |
+
+## 子包契约
+
+每个子包都满足 DSH 插件与 bundle 的最低契约：
+
+1. `package.json`：`name`/`version`/`type: module`/`main`/`exports`（`.`、`./locale/*.json`、`./icon`、`./package.json`）、`dsh.bundle.patch: ./cordis.patch.yml`、`dsh.manifestVersion: 1`；`dependencies: { "dsh-memory-hub-core": "2.0.0" }`；`bundleDependencies: ["dsh-memory-hub-core"]`；`files` 含全部运行文件；`locale/*.json` 有 `meta.title`/`meta.description`；自带 `icon.svg`。
+2. `cordis.patch.yml`：`- insert: [{ id: memory-hub-<name>, name: dsh-memory-hub-<name> }]`，用于独立安装成 bundle。
+3. `index.js`：只做命名导出（`name`、`inject`、`Config`（可选）、`apply`），**不 default export**（上游 postmortem 0001）；导入 core 用裸包名 `dsh-memory-hub-core/<subpath>`。
+4. `apply(ctx, config)` 两种调用方式：
+   - **整包挂载**：整包传入旧版宿主参数（含内部字段 `hubSettings`），子包直接调用自己的宿主实现 —— 与 1.0.0 行为等价；
+   - **独立运行**：没有 `hubSettings` 时，子包用 `dsh-memory-hub-core/runtime` 的 `acquireHubRuntime()` 取得（或创建）共享运行时（hub-settings.json + 默认值），映射自己的 Config 字段。
+
+## 共享运行时（core/runtime）
+
+- `acquireHubRuntime({ memoryDir, notesDir?, defaults?, authoritativeDefaults? })`：按规范化后的记忆根目录缓存在 `globalThis[Symbol.for('dsh-memory-hub.runtime.v2')]` 的 `Map` 中；同一进程内所有子包共享同一个 hub-settings 句柄（旧实现由 index.js 创建后传引用）。
+- `createHubSettings().configure(defaults)`（新增）：按新的 profile 配置重算 baseline 并重读覆盖层，但**保持同一个句柄对象**，所以其他模块闭包里的 `hubSettings.values()` 仍实时一致；整包用 `authoritativeDefaults: true` 整体替换 baseline，独立子包用累加缺失默认值的方式，不覆盖别的子包已贡献的 baseline。
+- 运行时键：`resolve(expandHome(memoryDir))`，空则 `join(resolveDshHome(), 'memory')`（与 1.0.0 一致）；存在时取 realpath、Windows 不区分大小写。
+- `resolveNotesRoot(ctx, configured)` 等路径规则从 index.js 抽到 core（`~` 展开、`DSH_NOTES_DIR`、`ctx.get('workingDirectory').defaultDirectory/notes`）。
+- registry 只保存进程内共享状态（不落盘）；hub-settings.json 的磁盘格式、旧 settings.json 迁移、`HUB_SETTING_FIELDS` 字段与校验范围完全不变。
+
+## 兼容策略
+
+- **profile 配置不变**：根插件行仍是 `id: memory-hub` / `name: dsh-memory-hub-local`，旧的 `config.notes.rootDir`、`config.backup.*`、`config.handoff.*`、`config.recall.*`、`config.modules.*` 全部继续生效；不迁移 profile patch。
+- **modules.* 开关不变**：整包 index.js 仍按 `config.modules.<key> !== false` 决定是否调用对应子包 `apply`；关闭的模块不加载实现、不注册工具/路由/监听；设置路由始终保留。
+- **旧 lib 路径不保留转发层**：仓库源码与测试改为引用 packages 下的新位置；第三方或用户脚本若直接 import 旧 `lib/*.js` 不在兼容承诺内（没有对外 API 文档承诺过这些内部路径）。
+- **client.js 不拆**：仍是根包的 `dsh.client`，仍由 `tools/build-client.mjs` 从 `vendor/` + `tools/client-hub-tail.js` 重建，界面仍是单一「记忆中枢」面板（REVIEW 明确把单面板列为要保留的优点）。代价是整包的界面代码仍在根包，子包目前只拆宿主（工具/路由/监听）；子包独立安装时没有设置页与该面板。
+- **构建来源不变**：vendor/dsh-auto-memory 的 tsdown 产物仍由 `tools/build-client.mjs` 生成并拷到 `packages/auto-memory/lib/auto-memory-host.js`，拷后把两条相对 import 改写成 `dsh-memory-hub-core/*`；`tools/check-vendor-patches.mjs` 锚点同步新路径。
+
+## 分发与安装
+
+- `tools/pack-packages.mjs`：先 `build-client`（可 `--skip-build`），再在 `dist/pack/<pkg>/` 复制真实文件（不含符号链接），把 `dsh-memory-hub-core` 装进每个子包的 `node_modules`、把 core + 8 子包装进整包的 `node_modules`，然后 `npm pack`；产出 9 个 tgz（2.0.0）到指定目录（默认 `dist/`，本次发布放 `projects/dsh-upgrade-0.3.0/packages/`）。
+- 分发靠 `bundleDependencies`：已验证 pnpm 11.28.5 安装带 bundled deps 的 tgz 只联网解析 tgz 本身，不向 registry 拉未发布的内部包；整包装进 profile 后 `node_modules/dsh-memory-hub-local/node_modules/` 内自带 core + 8 子包。
+- 整包装法不变：`plugin_manager install_bundle` 指向 `dsh-memory-hub-local-2.0.0.tgz`（本机 profile 只换这一条依赖）。
+- 单包安装：`plugin_manager install_bundle` 指向某个子包 tgz；它自带 core，可独立运行。**不要与整包同时安装同一个子模块**（会产生重复行）；独立安装不提供整包面板/设置路由。
+- 不发布到 npmjs registry：仓库是 `private` 本地包，分发走 GitHub + tgz；"独立 npm 包"指各自有完整 package.json、可按 npm 包安装的独立单元，不是已上架 registry。
+
+## 已否决的替代
+
+- **整包 patch 插入 9 行、每个子包都是一个 DSH 插件行**：需要跨行全局运行时、把旧 `id: memory-hub` 的 notes/backup/handoff 配置搬到各子行（否则旧 profile 覆盖失效），note set-root 只重载 notes 行会让 vault 的静态 notesDir 过期；收益只是 plugin_manager 里多 8 行开关，而整包已有 `modules.*`，故不取。
+- **把 client.js 再按模块拆成 8 个 dsh.client**：需重写统一面板的槽位与加载顺序，风险大且与"单面板"优点冲突，本版不做。
+- **子包依赖 core 走 registry 版本**：未上架 registry 无法解析；已否决，改用 `bundleDependencies` 随包携带。
+
+## 验收判据
+
+- 9 个 package.json 同名同版本 2.0.0；每个子包有 `dsh.bundle.patch` 指向存在的 cordis patch、patch 行 name 等于包名；有 locale（en/zh 的 meta.title/meta.description）与 icon.svg；exports 含 `.`、`./locale/*.json`、`./icon`。
+- vendor 锚点全过；`node tools/build-client.mjs` 幂等（git 无差异）。
+- 自有测试全过，含新增：包清单/清单文件存在性与版本一致、各子包独立 `apply`（fake ctx）注册其工具/路由、独立子包可共享 hub-settings、`configure()` 重配后同一句柄生效、整包 `modules.*` 关闭模块后不调用该子包。
+- tgz 包内容含全部依赖（`npm pack` 后 `tar -tzf` 核对）；本机 profile 安装整包 2.0.0 后 `plugin_manager` 报 applied，在线 `/api/memory-hub/settings`、vault 状态路由可用，工具仍在。

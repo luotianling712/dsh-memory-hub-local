@@ -1,0 +1,66 @@
+{
+  "name": "dsh-memory-hub-auto-memory",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Auditable persistent memory for DeepSeek Harness: memory_* tools, a Markdown memory store, index injection and automatic consolidation. Host half of the Memory tab in the full bundle; integrates and adapts dsh-auto-memory (AskTheWay, MIT).",
+  "type": "module",
+  "license": "MIT",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "dsh-memory-hub-core": "2.0.0"
+  },
+  "bundleDependencies": [
+    "dsh-memory-hub-core"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/cordis": ">=4.0.2 <5.0.0",
+    "@deepseek-ai/dsh-atomic-write": ">=0.1.5-rc.2 <0.4.0-0",
+    "@deepseek-ai/dsh-home-paths": ">=0.1.5-rc.2 <0.4.0-0",
+    "@deepseek-ai/dsh-llm": ">=0.1.5-rc.2 <0.4.0-0",
+    "@deepseek-ai/dsh-tools": ">=0.1.5-rc.2 <0.4.0-0",
+    "@deepseek-ai/schemastery": ">=3.18.2 <4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-atomic-write": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-home-paths": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-llm": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  }
+}

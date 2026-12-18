@@ -4,6 +4,7 @@ node_modules/
 # local rollback copies and built package artifacts (rebuildable with npm pack)
 backup-*/
 *.tgz
+dist/
 
 # logs and editor / OS noise
 *.log

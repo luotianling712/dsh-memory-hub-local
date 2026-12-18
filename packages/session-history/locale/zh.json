@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "会话历史检索",
+    "description": "通过宿主可选服务 sessionQuery 检索当前/全部工作区过去会话说过、做过什么：提供 session_history_* 工具与 /api/memory-hub/sessions* 路由；宿主没有该服务时路由返回明确提示。"
+  }
+}

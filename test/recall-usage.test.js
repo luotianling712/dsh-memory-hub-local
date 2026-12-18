@@ -11,7 +11,7 @@ import {
   recordRecallReminder,
   recordRecallWrite,
   summarizeRecallUsage,
-} from '../lib/recall-usage.js'
+} from 'dsh-memory-hub-core/recall-usage'
 
 test('v0.6.0：summarizeRecallUsage 只算提醒之后窗口内的写入，按 isCovered 同口径', () => {
   const hour = 3600000

@@ -6,6 +6,8 @@
 
 > **v1.0.0 起**：上游源码树在 `vendor/`（`dsh-auto-memory` 1.13.0 的 TS/TSX 源码、`dsh-note` 0.2.0 原始 JS），**下方补丁直接落在 vendor 源文件里**；根 `lib/auto-memory-host.js` 与 `client.js` 由 `node tools/build-client.mjs`（tsdown 真构建 + 组装）生成，不再自切分旧 bundle。以下 v0.3.x–v0.5.0 的条目保留为历史说明；v1.0.0 的源码级位置见 `vendor/UPSTREAM.md` 与本文件末尾「v1.0.0 源码化」节。
 
+> **v2.0.0 起路径变化**：下文及历史条目里出现的 `lib/<模块>-host.js` 已迁到 `packages/<模块>/lib/`（见文末「v2.0.0 拆包」节与 `docs/PACKAGES.md`）；`lib/hub-settings.js`、`lib/http-guards.js`、`lib/extract.js`、`lib/recall-usage.js`、`lib/session-views.js` 迁到 `packages/core/lib/`。补丁内容不变，只是文件位置与导入说明词改为 `dsh-memory-hub-core/*`。
+
 ## lib/auto-memory-host.js（上游 rolldown 打包产物，文件含一个 NUL 字节）
 
 1. `memoryLimits()`：从 hub-settings 按次读取正文/描述/标题/关键词上限与快照份数。
@@ -89,3 +91,11 @@ v0.5.0 补充：`lib/extract.js` 是候选判定唯一实现（插件 `recall-ch
 - dsh-note（`vendor/dsh-note/client.js`）：12 处统一外壳改动（page.settings、showSettings、liveBridge、openNote/openMemoryHubPanel 守卫、apply(ctx,{unified})）；`index.js` 未改。
 - 构建：`node tools/build-client.mjs`（先 `npm run build` in vendor/dsh-auto-memory；`SKIP_VENDOR_BUILD=1` 可跳过）；产物同步 `lib/auto-memory-host.js`，写 `client.js`。
 - 并入 1.0.0 的 recall 采纳率埋点（开发时版本号 0.6.0 未发布）：`lib/recall-usage.js` + `tools/session-recall-usage.mjs` + host/note/recall-check 三处钩子。
+
+## v2.0.0 拆包（补丁与构建产物现在在哪里）
+
+- 共享库 `packages/core/lib/`：`hub-settings.js`（新增 `configure(defaults)`：同一句柄重算默认基线并重读覆盖层）、`http-guards.js`、`extract.js`、`recall-usage.js`、`session-views.js`、新增 `runtime.js`（`acquireHubRuntime` / `resolveMemoryRoot` / `resolveNotesRoot` / 运行时注册表）。
+- 8 个子包各自 `packages/<模块>/index.js`（命名导出 `name`/`inject`/`Config?`/`apply`，独立安装时走共享运行时）+ `lib/<模块>-host.js`（原 `lib/` 同名文件迁入，仅改导入：`./http-guards.js` 等 → `dsh-memory-hub-core/*`）。
+- `dsh-auto-memory` 补丁仍在 `vendor/dsh-auto-memory/src/`；构建产物现在是 `packages/auto-memory/lib/auto-memory-host.js`，`tools/build-client.mjs` 拷后把 `"./hub-settings.js"`、`"./recall-usage.js"` 两条 import 改写成 `"dsh-memory-hub-core/hub-settings"`、`"dsh-memory-hub-core/recall-usage"`。`tools/check-vendor-patches.mjs` 锚点已同步到新路径与新导入字符串。
+- 整包 `index.js` 保留完整 Config 与 `modules.*` 开关，改为 `import * as autoMemory/notes/... from 'dsh-memory-hub-*'` 并按开关调用 `apply`；设置路由仍只在整包注册。
+- `client.js` 与 `tools/client-hub-tail.js` 未拆、未改语义；vendor 两份上游 client 的补丁位置同 v1.0.0。

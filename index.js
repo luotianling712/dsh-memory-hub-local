@@ -1,40 +1,41 @@
 /**
- * dsh-memory-hub-local — 记忆、笔记、自检合成一个插件包后的 Host 入口。
+ * dsh-memory-hub-local — 记忆中枢整包（v2.0.0 拆包后的整包/门面插件）。
  *
- * 三块各自的实现都在 lib/ 下独立文件里，保持与上游一致的函数作用域：
- *   lib/auto-memory-host.js  持久记忆库（工具 memory_*、索引注入、自动固化、面板 API）
- *   lib/note-host.js         本地 Markdown 笔记库（工具 note_*、/api/dsh-note 路由）
- *   lib/recall-check-host.js 记忆完整性自检（工具 recall_check、turn/end 自动自检）
- *   lib/auto-handoff-host.js 自动会话交接（工具 handoff_now、上下文压力触发、新会话切换）
- *   lib/session-history-host.js 会话历史检索（依赖可选 ctx.sessionQuery；工具 session_history_* 与 /api/memory-hub/sessions*）
- *   lib/instructions-host.js 会话指令记忆（AGENTS.md 链读写接口 /api/memory-hub/instructions）
- * 本文件只做三件事：合并依赖声明、汇总配置、把各份 apply 挂到同一个 ctx 上。
+ * 宿主实现已拆成 8 个独立的 npm 包（各自 package.json + dsh bundle 清单 + cordis.patch.yml）：
+ *   dsh-memory-hub-auto-memory     持久记忆库（工具 memory_*、索引注入、自动整理、API）
+ *   dsh-memory-hub-notes           本地 Markdown 笔记库（工具 note_*、/api/dsh-note）
+ *   dsh-memory-hub-recall-check    记忆完整性自检（recall_check、压缩时点自动自检）
+ *   dsh-memory-hub-auto-handoff    自动会话交接（handoff_now、上下文压力触发）
+ *   dsh-memory-hub-session-history 会话历史检索（依赖可选 ctx.sessionQuery）
+ *   dsh-memory-hub-session-cleanup 闲置会话清理
+ *   dsh-memory-hub-instructions    会话指令记忆（AGENTS.md 链）
+ *   dsh-memory-hub-vault           数据保险库（备份/校验/分级恢复）
+ * 共享库 dsh-memory-hub-core 提供设置 schema/句柄、路径、HTTP 守卫、自检判定与埋点。
  *
- * 为什么不直接 import 三个 apply 了事：它们都导出同名 `name`/`inject`/`apply`，
- * 且 auto-memory 用 default schemastery 的 Config，note 与 recall 没有 Config。
- * 子模块因此改为默认导出各自的 apply 与可选 Config，名字在注册时由本包决定。
+ * 本文件只做：保留与 1.0.0 完全相同的 Config（旧 profile 的 id: memory-hub 覆盖继续生效）、
+ * 组装共享运行时（设置 + 路径）、按 modules.* 决定是否挂载子包、注册 /api/memory-hub/settings。
+ * client.js 界面仍在整包（单一「记忆中枢」面板），由 tools/build-client.mjs 从 vendor 源码重建。
  */
 import z from '@deepseek-ai/schemastery'
-import { readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import autoMemory from './lib/auto-memory-host.js'
-import notes from './lib/note-host.js'
-import recallCheck from './lib/recall-check-host.js'
-import autoHandoff from './lib/auto-handoff-host.js'
-import sessionHistory from './lib/session-history-host.js'
-import sessionCleanup from './lib/session-cleanup-host.js'
-import instructions from './lib/instructions-host.js'
-import { createHubSettings, HUB_SETTING_FIELDS, hubSettingsDefaults, HUB_SETTINGS_FILENAME } from './lib/hub-settings.js'
-import { readJsonBody, writeJson, isLoopbackRequest } from './lib/http-guards.js'
-import vaultHost, { resolveUserDataDir } from './lib/vault-host.js'
+import * as autoMemory from 'dsh-memory-hub-auto-memory'
+import * as notes from 'dsh-memory-hub-notes'
+import * as recallCheck from 'dsh-memory-hub-recall-check'
+import * as autoHandoff from 'dsh-memory-hub-auto-handoff'
+import * as sessionHistory from 'dsh-memory-hub-session-history'
+import * as sessionCleanup from 'dsh-memory-hub-session-cleanup'
+import * as instructions from 'dsh-memory-hub-instructions'
+import * as vaultHost from 'dsh-memory-hub-vault'
+import { resolveUserDataDir } from 'dsh-memory-hub-vault'
+import { HUB_SETTING_FIELDS, hubSettingsDefaults } from 'dsh-memory-hub-core/hub-settings'
+import { readJsonBody, writeJson, isLoopbackRequest } from 'dsh-memory-hub-core/http-guards'
+import { acquireHubRuntime, readOwnVersion, resolveMemoryRoot, resolveNotesRoot } from 'dsh-memory-hub-core/runtime'
 
 export const name = 'dsh-memory-hub-local'
 
 /**
  * 统一配置：auto-memory 的字段平铺在顶层（兼容旧 profile patch 的写法的字段名），
- * 笔记与自检各自的字段分别挂在 notes / recall 下。三者互不重叠，互不干扰。
+ * 笔记与自检各自的字段分别挂在 notes / recall 下；整包子包（dsh-memory-hub-*）的默认值不在这里。
  */
 export const Config = z.object({
   // ---- 持久记忆（来自 dsh-auto-memory）----
@@ -47,9 +48,9 @@ export const Config = z.object({
   autoSummarizeMaxTokens: z.number().default(HUB_SETTING_FIELDS.autoSummarizeMaxTokens.default),
   minImportance: z.number().default(HUB_SETTING_FIELDS.minImportance.default),
   staleAfterDays: z.number().default(HUB_SETTING_FIELDS.staleAfterDays.default),
-  // ---- 模块开关（v0.5.0）----
-  // 只用某个子集时可在 profile patch 里把不用的模块设为 false：不注册它的工具/路由/监听（启动或重载插件后生效）。
-  // 设置路由始终保留；模块默认全开，保持旧行为。
+  // ---- 模块开关（v0.5.0；v2.0.0 起控制 8 个独立子包的挂载）----
+  // 只用某个子集时可在 profile patch 里把不用的模块设为 false：不加载/不注册它的工具/路由/监听（启动或重载插件后生效）。
+  // 设置路由始终保留；模块默认全开，保持旧行为。子包也可单独安装（见 docs/PACKAGES.md）。
   modules: z.object({
     autoMemory: z.boolean().default(true),
     notes: z.boolean().default(true),
@@ -93,31 +94,9 @@ export const Config = z.object({
   }).default({ dir: '', userDataDir: '', full: false }),
 })
 
-function readPluginVersion() {
-  try {
-    const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
-    return typeof pkg.version === 'string' ? pkg.version : '0.0.0'
-  } catch {
-    return '0.0.0'
-  }
-}
-
-/** 与 note-host 的 resolveRoot 同一口径（只在保险库这里需要知道笔记目录的真实位置）。 */
-function resolveNotesRoot(ctx, configured) {
-  const expand = (text) => text.replace(/^~(?=$|[\\/])/, homedir())
-  const value = typeof configured === 'string' ? configured.trim() : ''
-  if (value !== '') return resolve(expand(value))
-  if (typeof process.env.DSH_NOTES_DIR === 'string' && process.env.DSH_NOTES_DIR.trim() !== '') {
-    return resolve(expand(process.env.DSH_NOTES_DIR.trim()))
-  }
-  const workingDirectory = typeof ctx.get === 'function' ? ctx.get('workingDirectory') : undefined
-  const base = typeof workingDirectory?.defaultDirectory === 'string' ? workingDirectory.defaultDirectory : homedir()
-  return join(base, 'notes')
-}
-
 /**
- * 依赖按三块合并：tools/systemPrompt 来自记忆，webServer 来自笔记。
- * 少注册任何一项都会让对应的子块静默失活，所以在这里显式取并集。
+ * 依赖按子包需要合并：tools/systemPrompt 来自记忆/清理等，webServer 来自笔记/保险库等。
+ * 少注册任何一项都会让对应的子包静默失活，所以在这里显式取并集。
  */
 export const inject = ['tools', 'systemPrompt', 'webServer']
 
@@ -148,10 +127,8 @@ export function apply(ctx, config = {}) {
     notesDir: config.recall?.notesDir || notesConfig.rootDir || '',
   }
 
-  const memoryRootDir =
-    typeof memoryConfig.memoryDir === 'string' && memoryConfig.memoryDir.length > 0
-      ? resolve(memoryConfig.memoryDir)
-      : join(resolveDshHome(), 'memory')
+  const memoryRootDir = resolveMemoryRoot(memoryConfig.memoryDir)
+  const notesRootDir = resolveNotesRoot(ctx, notesConfig.rootDir)
   const handoffConfig = {
     enabled: config.handoff?.enabled !== false,
     thresholdRatio: config.handoff?.thresholdRatio ?? 0.5,
@@ -161,13 +138,13 @@ export function apply(ctx, config = {}) {
     settingsDir: memoryRootDir,
   }
 
-  // 体验设置：影响使用体验的数值（写入上限、快照份数、清理天数等），
-  // 存在记忆根下的 hub-settings.json，面板「设置」页可调，保存后立即生效。
-  const hubSettings = createHubSettings(join(memoryRootDir, HUB_SETTINGS_FILENAME), {
-    legacyFile: join(memoryRootDir, 'settings.json'),
+  // 体验设置：写入上限、快照份数、清理天数等，存在记忆根下的 hub-settings.json，面板「设置」页可调，保存后立即生效。
+  // v2.0.0：由 core 的共享运行时按记忆根缓存同一句柄；整包重载时整体替换 profile 默认基线（同一句柄对象，其他子包闭包立即看到新值）。
+  const runtime = acquireHubRuntime({
+    memoryDir: memoryRootDir,
+    notesDir: notesRootDir,
     // profile 配置作为这些开关/阈值的初始默认值：没有显式覆盖时生效值与 UI 显示都是它。
     defaults: {
-      // v0.3.29: 所有共享字段的 profile 值都传入 baseline，不再只传 5 个。
       maxBytes: memoryConfig.maxBytes,
       enableUserScope: memoryConfig.enableUserScope,
       minImportance: memoryConfig.minImportance,
@@ -180,22 +157,27 @@ export function apply(ctx, config = {}) {
       recallInjectReminder: recallConfig.injectReminder,
       recallDedupe: recallConfig.dedupe,
     },
+    authoritativeDefaults: true,
+    owner: name,
+    pluginVersion: readOwnVersion(import.meta.url),
   })
+  const hubSettings = runtime.settings
 
   // 数据保险库：自动快照到安装目录/$DSH_HOME 之外，启动时发现记忆库被清空会自动恢复。
   const vaultConfig = {
-    memoryDir: memoryRootDir,
-    notesDir: resolveNotesRoot(ctx, notesConfig.rootDir),
+    memoryDir: runtime.memoryRootDir,
+    notesDir: runtime.notesRootDir,
     dshHome: resolveDshHome(),
     vaultDir: typeof config.backup?.dir === 'string' ? config.backup.dir.trim() : '',
     userDataDir: resolveUserDataDir(config.backup?.userDataDir),
     full: config.backup?.full === true,
-    pluginVersion: readPluginVersion(),
+    pluginVersion: runtime.pluginVersion,
     hubSettings,
     logger: ctx.logger,
+    embeddedInHub: true,
   }
 
-  // 逐模块挂载 + 故障隔离：任一模块被 profile 的 modules.* 关掉就跳过（不注册它的工具/路由/监听）；
+  // 逐子包挂载 + 故障隔离：任一模块被 profile 的 modules.* 关掉就跳过（不加载实现、不注册它的工具/路由/监听）；
   // 注册抛错只影响自己，不阻断其余模块。设置路由始终保留。
   const moduleEnabled = (key) => config.modules?.[key] !== false
   const mountModule = (label, mount, enabled = true) => {
@@ -206,14 +188,14 @@ export function apply(ctx, config = {}) {
       console.warn(`[dsh-memory-hub-local] ${label} 挂载失败，其余模块继续：`, error)
     }
   }
-  mountModule('auto-memory', () => autoMemory(ctx, { ...memoryConfig, hubSettings }), moduleEnabled('autoMemory'))
-  mountModule('notes', () => notes(ctx, notesConfig), moduleEnabled('notes'))
-  mountModule('recall-check', () => recallCheck(ctx, { ...recallConfig, hubSettings }), moduleEnabled('recallCheck'))
-  mountModule('auto-handoff', () => autoHandoff(ctx, handoffConfig), moduleEnabled('autoHandoff'))
-  mountModule('session-history', () => sessionHistory(ctx, { hubSettings }), moduleEnabled('sessionHistory'))
-  mountModule('session-cleanup', () => sessionCleanup(ctx, { hubSettings }), moduleEnabled('sessionCleanup'))
-  mountModule('instructions', () => instructions(ctx), moduleEnabled('instructions'))
-  mountModule('vault', () => vaultHost(ctx, vaultConfig), moduleEnabled('vault'))
+  mountModule('auto-memory', () => autoMemory.apply(ctx, { ...memoryConfig, hubSettings, embeddedInHub: true }), moduleEnabled('autoMemory'))
+  mountModule('notes', () => notes.apply(ctx, { ...notesConfig, embeddedInHub: true }), moduleEnabled('notes'))
+  mountModule('recall-check', () => recallCheck.apply(ctx, { ...recallConfig, hubSettings, embeddedInHub: true }), moduleEnabled('recallCheck'))
+  mountModule('auto-handoff', () => autoHandoff.apply(ctx, { ...handoffConfig, embeddedInHub: true }), moduleEnabled('autoHandoff'))
+  mountModule('session-history', () => sessionHistory.apply(ctx, { hubSettings, embeddedInHub: true }), moduleEnabled('sessionHistory'))
+  mountModule('session-cleanup', () => sessionCleanup.apply(ctx, { hubSettings, embeddedInHub: true }), moduleEnabled('sessionCleanup'))
+  mountModule('instructions', () => instructions.apply(ctx), moduleEnabled('instructions'))
+  mountModule('vault', () => vaultHost.apply(ctx, { ...vaultConfig, embeddedInHub: true }), moduleEnabled('vault'))
 
   // 设置读写路由：GET 返回当前值与字段范围；POST { patch } 保存（null = 恢复默认）。
   mountModule('settings', () => {

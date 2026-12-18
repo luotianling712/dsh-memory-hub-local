@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Automatic handoff",
+    "description": "Writes a handoff note and switches to a new session when context pressure reaches the threshold: handoff_now tool, /api/memory-hub/handoff routes and handoff configuration API."
+  }
+}

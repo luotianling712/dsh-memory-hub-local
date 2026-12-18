@@ -1,7 +1,9 @@
 # dsh-memory-hub-local
 
-持久记忆、本地 Markdown 笔记、记忆完整性自检与自动会话交接合并成的单个 DSH 插件包，
-对外只有一个侧栏入口和一块统一面板——**记忆中枢**。
+持久记忆、本地 Markdown 笔记、记忆完整性自检、自动会话交接、会话历史与清理、指令编辑与数据保险库合并成的 DSH 插件套件，
+整包对外只有一个侧栏入口和一块统一面板——**记忆中枢**。
+**v2.0.0 起**宿主侧 8 个模块已拆成各自独立、可单独安装的 npm 包，共享 `dsh-memory-hub-core`；
+`dsh-memory-hub-local` 仍是「一键装全套」的整包与统一界面。详见 [`docs/PACKAGES.md`](./docs/PACKAGES.md)。
 
 ## 统一界面
 
@@ -28,14 +30,36 @@
 | 记忆自检 | 本地新增（源自 `dsh-recall-check`） | `recall_check` | 报告写入 `$DSH_HOME/storages/dsh-recall-check/reports/` |
 | 自动会话交接 | 本地新增 | `handoff_now` | `<工作目录>/projects/session-handoff/current.md`，路由 `/api/memory-hub/handoff` |
 | 会话历史检索 | 本地新增，使用宿主 `ctx.sessionQuery` | `session_history_search` / `session_history_events` / `session_history_read` | 宿主 SQLite FTS5 会话索引；路由 `/api/memory-hub/sessions*` |
+| 会话清理 | 本地新增 | `session_cleanup_scan` / `session_cleanup_delete` | 复用宿主会话存储；路由 `/api/memory-hub/sessions/*` |
 | 会话指令记忆 | 本地新增，读写 `dsh-agent-instructions` 候选文件 | 无（仅设置页编辑） | `~/.dsh/AGENTS.md`、`~/.agents/AGENTS.md`、工作区指令链；路由 `/api/memory-hub/instructions` |
+| 数据保险库 | 本地新增 | 无（设置页/接口操作） | 默认在 OS 用户数据目录下（Windows 为 `%LOCALAPPDATA%\dsh-memory-hub\vault`，本机 profile 配到 `F:\dsh-memory-hub-backup`）；路由 `/api/memory-hub/vault` |
 
-各模块各有独立文件作用域（`lib/auto-memory-host.js`、`lib/note-host.js`、`lib/recall-check-host.js`、
-`lib/auto-handoff-host.js`），入口 `index.js` 只做依赖合并、配置汇总与各份 `apply` 的挂载。
+### 拆包结构（v2.0.0）
+
+| npm 包 | 目录 | 说明 |
+|---|---|---|
+| `dsh-memory-hub-core` | `packages/core` | 共享库（非插件行）：设置 schema/句柄、共享运行时、路径、HTTP 守卫、自检判定、采纳率埋点、会话已查看记录 |
+| `dsh-memory-hub-auto-memory` | `packages/auto-memory` | 持久记忆 |
+| `dsh-memory-hub-notes` | `packages/notes` | 本地 Markdown 笔记 |
+| `dsh-memory-hub-recall-check` | `packages/recall-check` | 记忆完整性自检 |
+| `dsh-memory-hub-auto-handoff` | `packages/auto-handoff` | 自动会话交接 |
+| `dsh-memory-hub-session-history` | `packages/session-history` | 会话历史检索 |
+| `dsh-memory-hub-session-cleanup` | `packages/session-cleanup` | 闲置会话清理 |
+| `dsh-memory-hub-instructions` | `packages/instructions` | AGENTS.md 指令编辑 |
+| `dsh-memory-hub-vault` | `packages/vault` | 数据保险库（含快照 Worker） |
+
+每个 `packages/*` 子包都有自己的 `package.json`、`dsh.bundle.patch` 指向的 `cordis.patch.yml`、中英 locale 与 `icon.svg`；
+`index.js` 只做命名导出（`name` / `inject` / `Config` / `apply`），不默认导出。
+整包 `index.js` 保留与 1.0.0 相同的完整 `Config`（旧 profile 的 `id: memory-hub` 覆盖与原 `modules.*` 开关继续生效），
+按 `modules.*` 调用子包的 `apply`；子包独立安装时用 `dsh-memory-hub-core/runtime` 的共享运行时取得同一份 `hub-settings.json`。
+独立子包只含宿主能力，不含「记忆中枢」面板与 `/api/memory-hub/settings`；不要与整包同时安装同一模块。
+整包与子包的 tgz 由 `node tools/pack-packages.mjs` 产出（`bundleDependencies` 随包携带 core / 子包，无需 npm registry）。
+`client.js` 仍是整包唯一的 `dsh.client`，仍从 `vendor/` + `tools/client-hub-tail.js` 重建，不随宿主拆分。
+
 上游源码树 vendored 在 `vendor/`：`vendor/dsh-auto-memory` 是上游 1.13.0 的 TS/TSX 源码（含本仓库补丁），
 `vendor/dsh-note` 是上游 0.2.0 原始 JS。`node tools/build-client.mjs` 先用 tsdown（rolldown）从 TS 源码
 构建 host 与 client，再把两份上游 client 工厂体接上 `tools/client-hub-tail.js` 生成根 `client.js`；
-`lib/auto-memory-host.js` 是 vendor 构建产物 `lib/index.js` 的副本。不再自切分旧 bundle，详见 `vendor/UPSTREAM.md`。
+`packages/auto-memory/lib/auto-memory-host.js` 是 vendor 构建产物 `lib/index.js` 的副本（两条相对导入被改写成 `dsh-memory-hub-core/*`）。不再自切分旧 bundle，详见 `vendor/UPSTREAM.md`。
 
 ## 明确的第三方致谢
 
@@ -96,7 +120,7 @@ handoff:
   模型工具 `session_history_search` / `session_history_events` / `session_history_read` 仍按当前会话 `cwd` 精确隔离，只检索同一工作区的历史会话，并排除当前会话自身与 subagent 会话——面板可放宽，工具不放宽。
   路由侧 cwd 比较统一规范化（`resolve` + 去尾斜杠；Windows 大小写不敏感），容忍尾斜杠与盘符大小写差异。
 - **压缩时点自检**：`compaction/summary` 事件**不再**写 `compaction-*` 记忆（摘要与会话日志里的原文重复，而 `session_history_*` 能直接检索原文）。压缩发生时改由自检模块跑一次全量扫描：`recall_check` 的 `selfCheck` 读 `session.snapshotEvents()`（含被压缩掉的原文），发现未记录的强断言就注入一条「压缩后这些原文不会再回到上下文，请优先补记」的提醒。会话记忆模式为 `off` 时跳过自动自检。该自动自检由 `recallEnabled` 总开关控制（默认开）。
-- **记忆记录的实际触发路径（v0.5.0 起）**：默认只在上下文压缩时自动自检，加上工作区收尾硬规则（`tools\session-recall-check.js`）与随时可用的手动 `recall_check` 工具；每轮 `turn/end` 自动自检默认关（设置页「每轮回答结束后也自动检查」`recallOnTurnEnd` 可显式打开，默认 `false`）。收尾 CLI 与插件共用 `lib/extract.js` 的唯一一份候选判定（不再各带一套）。真正的写入始终是 `memory_write` / `note_write`；上游 `dsh-auto-memory` 的 LLM 自动整理（`autoSummarize`，内置默认 true）历史上 44 次全部 aborted，不作为可靠记录来源。
+- **记忆记录的实际触发路径（v0.5.0 起）**：默认只在上下文压缩时自动自检，加上工作区收尾硬规则（`tools\session-recall-check.js`）与随时可用的手动 `recall_check` 工具；每轮 `turn/end` 自动自检默认关（设置页「每轮回答结束后也自动检查」`recallOnTurnEnd` 可显式打开，默认 `false`）。收尾 CLI 与插件共用 `packages/core/lib/extract.js`（`dsh-memory-hub-core/extract`）的唯一一份候选判定（不再各带一套）。真正的写入始终是 `memory_write` / `note_write`；上游 `dsh-auto-memory` 的 LLM 自动整理（`autoSummarize`，内置默认 true）历史上 44 次全部 aborted，不作为可靠记录来源。
 - **采纳率埋点（v1.0.0）**：每次真正注入的提醒把模型看到的 token（最多 8 个）写到 `$DSH_HOME/storages/dsh-recall-check/usage.jsonl`；之后的 `memory_write` / `note_write` 成功时追加写入文本。`node tools/session-recall-usage.mjs [--json] [--hours 24]` 汇总：提醒后 24 小时窗口内被写入覆盖的 token 数 / 注入 token 数即采纳率（用与判定相同的 `isCovered` 口径）。尚无注入提醒时不产生该文件。
 - **指令记忆**：统一面板「设置」里的「会话指令记忆（AGENTS.md）」读写 `dsh-agent-instructions` 会加载的候选文件：`~/.dsh/AGENTS.md`、`~/.agents/AGENTS.md`，以及项目根到目标工作目录每一层的 `AGENTS.md` / `CLAUDE.md` 与 `.local.md` 叠加层。项目根按加载器语义：向上找 `.git`，找不到就把目标目录自身当根（不再走到盘符根）。写入是原子替换，白名单限定这些候选路径。
   - **预算与去重（与加载器一致）**：每条链（用户全局 = `~/.dsh` + `~/.agents` 同组；项目链按目录分组）上限 65536 字节，单文件超过 1 MiB 加载器会直接跳过（标记 `tooLarge`，编辑器禁止修改）；同组 trim 后 SHA-1 相同的文件只保留最早一个（标记 `dedupWith`），预算按去重后合计。界面显示全局链 / 项目链已用字节与预算。
@@ -178,20 +202,22 @@ handoff:
 ## 构建与测试
 
 ```sh
-cd vendor/dsh-auto-memory && npm ci    # 仅首次/升级上游后；node_modules 与 lib 不入库
-cd ../.. && node tools/build-client.mjs # tsdown 从 vendor TS/TSX 源码构建 host+client → 组装 client.js 并同步 lib/auto-memory-host.js
+npm install                              # 根目录安装工作区链接（9 个 packages/* 子包 + devDependencies 测试替身；.npmrc 设 legacy-peer-deps 以允许 0.0.0-test 替身；node_modules 不入库）
+cd vendor/dsh-auto-memory && npm ci      # 仅首次/升级上游后；node_modules 与 lib 不入库
+cd ../.. && node tools/build-client.mjs  # tsdown 从 vendor TS/TSX 源码构建 host+client → 组装 client.js 并同步 packages/auto-memory/lib/auto-memory-host.js
 node tools/check-vendor-patches.mjs     # 校验 vendor 源与构建产物的补丁锚点
-node --test "test/*.test.js"            # 本包自有 107 条测试
-node --test                             # 另含 vendor 上游测试，共 149 条
+node --test "test/*.test.js"            # 本包自有 112 条测试（含 5 条拆包契约）
+node --test                             # 另含 vendor 上游测试，共 154 条
+node tools/pack-packages.mjs --out <目录>  # 产出 core + 8 子包 + 整包共 10 个 tgz（另有 --skip-build）
 ```
 
-`vendor/dsh-auto-memory` 是上游 1.13.0 的 TS/TSX 源码（含本仓库补丁），`vendor/dsh-note` 是上游 0.2.0 原始 JS；构建链与补丁位置见 [`vendor/UPSTREAM.md`](./vendor/UPSTREAM.md)。
+`vendor/dsh-auto-memory` 是上游 1.13.0 的 TS/TSX 源码（含本仓库补丁），`vendor/dsh-note` 是上游 0.2.0 原始 JS；构建链与补丁位置见 [`vendor/UPSTREAM.md`](./vendor/UPSTREAM.md)。拆包设计、兼容策略与安装方式见 [`docs/PACKAGES.md`](./docs/PACKAGES.md)。
 
 历史 Node 22 细节：直接传 `test/` 目录会报 Cannot find module，所以用上面的 glob 或默认发现。
 
 ## 版本号规则
 
-版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是第一次按「重大」升级（上游源码树 + tsdown 真构建）。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
+版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是上游源码树 + tsdown 真构建，**v2.0.0** 是把 8 个宿主模块拆成独立 npm 包并抽出共享 core。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
 
 ## 授权
 

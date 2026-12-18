@@ -3,6 +3,21 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.0.0 — 2026-12-18
+
+**重大版本更新（按 n.n.n 规则：第一位 1→2，低位归零）**：宿主侧 8 个常驻子系统从一个 `index.js` + `lib/` 大包里拆出来，变成 8 个各自独立的 npm 包，共享 `dsh-memory-hub-core`；整包 `dsh-memory-hub-local` 保留为「一键装全套 + 统一界面 + 旧配置兼容门面」。
+
+- **10 个包（全部 2.0.0，发布目录 `projects/dsh-upgrade-0.3.0/packages/`，另有 1.0.0 存档）**：共享库 `dsh-memory-hub-core`；8 个子包 `dsh-memory-hub-auto-memory`、`-notes`、`-recall-check`、`-auto-handoff`、`-session-history`、`-session-cleanup`、`-instructions`、`-vault`；整包 `dsh-memory-hub-local` 依赖全部 9 个。设计见 `docs/PACKAGES.md`。
+- **子包是真插件包**：各有 `package.json`（`type: module`、`exports` 含 `.`/`./locale/*.json`/`./icon`/`./package.json`、`files`、`dependencies: dsh-memory-hub-core`、`bundleDependencies`）、`dsh.bundle.patch` 指向的 `cordis.patch.yml`（独立安装时插入自己的行 `id: memory-hub-<模块>`、`name: <包名>`）、中英 `locale/*.json` 的 `meta.title/description`、`icon.svg`、`README.md`。`index.js` 只做命名导出（`name`/`inject`/`Config`/`apply`），不 default export。
+- **独立安装可运行**：没有整包挂载时，子包用 `dsh-memory-hub-core/runtime` 的 `acquireHubRuntime()` 取得（或创建）共享运行时；`ctx` 为 fake 的契约测试逐个验证 8 个子包各自注册工具/路由。独立子包只含宿主能力，不含整包面板与 `/api/memory-hub/settings`；**不要与整包同时安装同一子模块**（会重复挂载）。
+- **共享运行时（`packages/core/lib/runtime.js`）**：按规范化记忆根缓存在 `globalThis[Symbol.for('dsh-memory-hub.runtime.v2')]` 的 Map；同一进程所有子包拿到同一个 hub-settings 句柄。`createHubSettings` 新增 `configure(defaults)`：整包重载时按新 profile 配置整体替换默认基线并重读覆盖层，但保持句柄引用不变，其他模块闭包里的 `values()` 立即一致；独立子包只按 contributor（包名）累加/更新自己那份默认值，不抹掉别的子包字段。`resolveMemoryRoot`/`resolveNotesRoot`/`readOwnVersion` 等路径与版本读取从旧 `index.js` 抽进 core，行为不变。
+- **整包兼容**：根 `index.js` 仍是 `id: memory-hub` / `name: dsh-memory-hub-local` 的行，`Config` 字段与 1.0.0 完全相同（旧 profile 的 `notes.rootDir`、`backup.*`、`handoff.*`、`recall.*` 覆盖继续生效）；`modules.*` 8 个开关继续控制 8 个子包是否挂载（关闭的模块不加载实现、不注册工具/路由/监听；设置路由始终保留）；设置读写路由仍只在整包注册。`client.js` 不拆，仍是整包唯一的 `dsh.client` 与单一「记忆中枢」面板。
+- **构建**：`tools/build-client.mjs` 现在把 vendor 的 host 产物同步到 `packages/auto-memory/lib/auto-memory-host.js`（252,899 B），并把 `"./hub-settings.js"`、`"./recall-usage.js"` 两条 import 改写成 `"dsh-memory-hub-core/hub-settings"`、`"dsh-memory-hub-core/recall-usage"`；`client.js` 仍为 519,035 B、内容不变、重建幂等。`tools/check-vendor-patches.mjs` 锚点更新到新路径并新增 core/runtime、core/hub-settings 锚点，全过；`PATCHES.md`、`vendor/UPSTREAM.md`、`THIRD-PARTY-NOTICES.md` 路径同步。
+- **打包（`tools/pack-packages.mjs`）**：产出 core + 8 子包 + 整包共 10 个 tgz；每个子包 tgz 自带 `node_modules/dsh-memory-hub-core`，整包 tgz 自带 core + 8 子包（靠 `bundleDependencies`，已用 pnpm 11.28.5 实测安装不向 registry 拉内部包）。整包装法不变：一条 `plugin_manager install_bundle` 指向 `dsh-memory-hub-local-2.0.0.tgz`。
+- **测试**：新增 `test/packages.test.js` 5 条（包清单/版本/导出/清单文件/locale/icon、只做命名导出、8 个子包独立 `apply`、共享句柄与 `configure`、整包 `modules.*` 仍生效）。自有 `node --test "test/*.test.js"` **112/112**；含 vendor 全量 `node --test` **154/154**；`check-vendor-patches` 全过。测试依赖可复现：`test/stubs` 4 个 DSH 依赖替身入库并由根 `devDependencies` 用 `file:` 引用，`.npmrc` 设 `legacy-peer-deps=true`；干净副本 `npm install` 后 112/112。
+- **本机实测**：`plugin_manager install_bundle`（2.0.0 tgz）→ `applied`；profile 依赖变为 `file:F:/deepseek-work/projects/dsh-upgrade-0.3.0/packages/dsh-memory-hub-local-2.0.0.tgz`，安装目录 `node_modules` 内含 core + 8 子包。在线只读探测：`GET /api/memory-hub/settings` 200 ok、fields=26、values=26（`autoSummarize=true`、`recallEnabled=true`、`recallOnTurnEnd=false`、`backupHourlyHours=6`、`backupDailyDays=3` 等原值保留）；`GET /api/auto-memory/config.get` 8 个共享字段与 settings 比对 mismatches=none；`GET /api/memory-hub/vault` 200 ok（10 份快照、`F:\dsh-memory-hub-backup`）；`sessions`、`instructions` 路由 200 ok。未发送任何写请求。
+- **边界**：不发布到 npmjs registry（仓库 `private`，分发走 GitHub + tgz）；界面不随宿主拆包；独立子包没有统一面板/设置路由。
+
 ## 1.0.0 — 2026-12-18
 
 **重大版本更新（按 n.n.n 规则：第一位 0→1，低位归零）**：插件改为从 vendored 上游源码树用真 bundler（tsdown / rolldown）构建 host 与 client，不再依赖对旧 bundle 的自切分。

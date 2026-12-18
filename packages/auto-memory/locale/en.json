@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Memory (persistent memory)",
+    "description": "Auditable persistent memory for DeepSeek Harness: memory_* tools, a Markdown memory store, index injection and automatic consolidation. Host half of the Memory tab in the full bundle; integrates and adapts dsh-auto-memory (AskTheWay, MIT)."
+  }
+}

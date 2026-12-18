@@ -2,7 +2,7 @@
 /**
  * 收尾自检 CLI：找出「会话里讲过、但记忆/笔记库没记录」的技术结论。
  *
- * 判定逻辑（候选提取、强弱断言、覆盖判定）只在 lib/extract.js 定义一次；
+ * 判定逻辑（候选提取、强弱断言、覆盖判定）只在 packages/core/lib/extract.js 定义一次；
  * 本文件不复制任何 STRONG_CUES / TOKEN_PATTERNS / extractCandidates / isCovered。
  * 工作区的 tools/session-recall-check.js 只是转发到这里的薄包装。
  *
@@ -23,7 +23,7 @@ import {
   assistantTextFromMessage,
   compare,
   normalize,
-} from '../lib/extract.js'
+} from 'dsh-memory-hub-core/extract'
 
 export function decodeZstdMultiFrame(buf) {
   const MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
@@ -154,7 +154,7 @@ export function main(argv = process.argv, { env = process.env, cwd = process.cwd
   console.log(`\n已扫描库：记忆 ${corpus.memCount} 个 md、笔记 ${corpus.noteCount} 个 md\n`)
 
   const { texts, assistantCount } = readAssistantTexts(logs)
-  // 与插件完全同一份 compare：剥离围栏代码、候选提取、覆盖判定都在 lib/extract.js。
+  // 与插件完全同一份 compare：剥离围栏代码、候选提取、覆盖判定都在 packages/core/lib/extract.js。
   const result = compare(texts, corpus.memory + '\n' + corpus.notes)
   const { missing, weakOnly, total } = result
 

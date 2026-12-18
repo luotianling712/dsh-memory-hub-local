@@ -2,7 +2,7 @@
 // v0.6.0：查看 recall-check 采纳率埋点。
 // 用法：node tools/session-recall-usage.mjs [--json] [--hours 24]
 // 数据文件：$DSH_HOME/storages/dsh-recall-check/usage.jsonl（或 ~/.dsh 下的同一路径）
-import { recallUsageFile, readRecallUsage, summarizeRecallUsage, RECALL_USAGE_WINDOW_MS } from '../lib/recall-usage.js'
+import { recallUsageFile, readRecallUsage, summarizeRecallUsage, RECALL_USAGE_WINDOW_MS } from 'dsh-memory-hub-core/recall-usage'
 
 const args = process.argv.slice(2)
 const json = args.includes('--json')

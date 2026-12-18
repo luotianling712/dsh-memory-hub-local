@@ -1,4 +1,4 @@
-// v0.5.0：收尾 CLI 与插件共用 lib/extract.js（唯一判定实现），并覆盖 CLI 的日志解码/语料/端到端行为。
+// v0.5.0：收尾 CLI 与插件共用 extract.js（唯一判定实现；v2.0.0 起在 dsh-memory-hub-core），并覆盖 CLI 的日志解码/语料/端到端行为。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -28,9 +28,9 @@ function makeLog(lines) {
   return { root, home, memory, notes, log }
 }
 
-test('v0.5.0：收尾 CLI 不再自带第二套判定，直接 import lib/extract.js', () => {
+test('v0.5.0：收尾 CLI 不再自带第二套判定，直接 import dsh-memory-hub-core/extract', () => {
   const cli = readFileSync(CLI, 'utf8')
-  assert.match(cli, /from '\.\.\/lib\/extract\.js'/)
+  assert.match(cli, /from 'dsh-memory-hub-core\/extract'/)
   for (const dup of ['STRONG_CUES = [', 'TOKEN_PATTERNS = [', 'function extractCandidates', 'function isCovered', 'function stripCallArguments']) {
     assert.equal(cli.includes(dup), false, 'CLI 不应再包含重复判定: ' + dup)
   }

@@ -7,7 +7,8 @@
 //
 // 本脚本：先确保 vendor/dsh-auto-memory 已构建（设 SKIP_VENDOR_BUILD=1 可跳过），
 // 再分别取出两份上游 client 工厂的函数体，包进统一的 mountAutoMemory / mountNotes 作用域，
-// 接上 tools/client-hub-tail.js 的统一外壳，写出项目根的 client.js。
+// 接上 tools/client-hub-tail.js 的统一外壳，写出项目根的 client.js；
+// 并把 vendor/dsh-auto-memory 的 host 构建产物拷进 packages/auto-memory（改写为引用 dsh-memory-hub-core）。
 //
 // 用法：
 //   node tools/build-client.mjs
@@ -15,7 +16,7 @@
 //
 // 前置（仅首次或升级上游后）：cd vendor/dsh-auto-memory && npm ci
 import { execSync } from 'node:child_process'
-import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -78,6 +79,16 @@ const ntBody = note.slice(ntFrom, ntTo)
 const out = HEAD + amBody + BETWEEN + ntBody + '\n' + tail
 writeFileSync(OUT, out, 'utf8')
 console.log('wrote', OUT, 'bytes:', Buffer.byteLength(out, 'utf8'), '| amBody:', amBody.length, 'ntBody:', ntBody.length)
-const hostOut = join(root, 'lib', 'auto-memory-host.js')
-copyFileSync(join(AM_DIR, 'lib', 'index.js'), hostOut)
-console.log('updated', hostOut)
+// v2.0.0：宿主实现移到独立包 packages/auto-memory；共享助手改由 dsh-memory-hub-core 提供。
+const hostOut = join(root, 'packages', 'auto-memory', 'lib', 'auto-memory-host.js')
+let host = readFileSync(join(AM_DIR, 'lib', 'index.js'), 'utf8')
+const rewrites = [
+  ['from "./hub-settings.js"', 'from "dsh-memory-hub-core/hub-settings"'],
+  ['from "./recall-usage.js"', 'from "dsh-memory-hub-core/recall-usage"'],
+]
+for (const [from, to] of rewrites) {
+  if (!host.includes(from)) throw new Error(`vendor auto-memory host 中找不到待改写的导入：${from}`)
+  host = host.replaceAll(from, to)
+}
+writeFileSync(hostOut, host, 'utf8')
+console.log('updated', hostOut, 'bytes:', Buffer.byteLength(host, 'utf8'))

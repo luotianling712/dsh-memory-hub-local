@@ -1,29 +1,69 @@
 {
   "name": "dsh-memory-hub-local",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Unified Memory Hub for DeepSeek: persistent memory, local Markdown notes, recall self-check (also at context-compaction points), automatic session handoff, session-history search and AGENTS.md editing behind one panel. Integrates dsh-auto-memory (AskTheWay, MIT) and @sivancola/dsh-note (Sivan, MIT); see THIRD-PARTY-NOTICES.md.",
+  "description": "Unified Memory Hub for DeepSeek: persistent memory, local Markdown notes, recall self-check (also at context-compaction points), automatic session handoff, session-history search, session cleanup, AGENTS.md editing and a data vault behind one panel. Since 2.0.0 the eight host modules live in independent npm packages (dsh-memory-hub-*) sharing dsh-memory-hub-core; this package is the full-suite bundle. Integrates dsh-auto-memory (AskTheWay, MIT) and @sivancola/dsh-note (Sivan, MIT); see THIRD-PARTY-NOTICES.md.",
   "type": "module",
   "license": "MIT",
   "main": "./index.js",
+  "workspaces": [
+    "packages/*"
+  ],
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
   },
   "files": [
     "index.js",
     "client.js",
-    "lib",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
     "README.md",
     "VERSIONING.md",
     "THIRD-PARTY-NOTICES.md",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "docs"
   ],
+  "scripts": {
+    "build": "node tools/build-client.mjs",
+    "test": "node --test \"test/*.test.js\"",
+    "check:patches": "node tools/check-vendor-patches.mjs",
+    "pack:all": "node tools/pack-packages.mjs"
+  },
+  "dependencies": {
+    "dsh-memory-hub-auto-handoff": "2.0.0",
+    "dsh-memory-hub-auto-memory": "2.0.0",
+    "dsh-memory-hub-core": "2.0.0",
+    "dsh-memory-hub-instructions": "2.0.0",
+    "dsh-memory-hub-notes": "2.0.0",
+    "dsh-memory-hub-recall-check": "2.0.0",
+    "dsh-memory-hub-session-cleanup": "2.0.0",
+    "dsh-memory-hub-session-history": "2.0.0",
+    "dsh-memory-hub-vault": "2.0.0"
+  },
+  "bundleDependencies": [
+    "dsh-memory-hub-core",
+    "dsh-memory-hub-auto-memory",
+    "dsh-memory-hub-notes",
+    "dsh-memory-hub-recall-check",
+    "dsh-memory-hub-auto-handoff",
+    "dsh-memory-hub-session-history",
+    "dsh-memory-hub-session-cleanup",
+    "dsh-memory-hub-instructions",
+    "dsh-memory-hub-vault"
+  ],
+  "devDependencies": {
+    "@deepseek-ai/dsh-atomic-write": "file:test/stubs/dsh-atomic-write",
+    "@deepseek-ai/dsh-home-paths": "file:test/stubs/dsh-home-paths",
+    "@deepseek-ai/dsh-llm": "file:test/stubs/dsh-llm",
+    "@deepseek-ai/dsh-tools": "file:test/stubs/dsh-tools",
+    "@deepseek-ai/schemastery": "3.19.0",
+    "yaml": "2.9.1"
+  },
   "dsh": {
     "manifestVersion": 1,
     "bundle": {
@@ -44,7 +84,8 @@
     "@deepseek-ai/dsh-atomic-write": ">=0.1.5-rc.2 <0.4.0-0",
     "@deepseek-ai/dsh-home-paths": ">=0.1.5-rc.2 <0.4.0-0",
     "@deepseek-ai/dsh-llm": ">=0.1.5-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-tools": ">=0.1.5-rc.2 <0.4.0-0"
+    "@deepseek-ai/dsh-tools": ">=0.1.5-rc.2 <0.4.0-0",
+    "@deepseek-ai/schemastery": ">=3.18.2 <4.0.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
@@ -61,6 +102,12 @@
     },
     "@deepseek-ai/dsh-tools": {
       "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
     }
+  },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
   }
 }

@@ -1,4 +1,5 @@
 // 校验对上游 vendor 文件的自有补丁锚点是否健在（上游升级后先跑这个）
+// v2.0.0：宿主实现已移到 packages/<模块>/lib，锚点路径随之更新；共享设置/运行时在 packages/core/lib。
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,11 +8,12 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const root = join(here, '..')
 
 const checks = [
-  ['lib/auto-memory-host.js', [
+  ['packages/auto-memory/lib/auto-memory-host.js', [
     'function memoryLimits()',
     'function memorySettingsOverrides()',
     'function requireHubSettings()',
-    'import { AUTO_MEMORY_SETTING_KEYS, HUB_SETTING_FIELDS } from "./hub-settings.js";',
+    'import { AUTO_MEMORY_SETTING_KEYS, HUB_SETTING_FIELDS } from "dsh-memory-hub-core/hub-settings";',
+    'from "dsh-memory-hub-core/recall-usage"',
     'get: () => hubSettings.values()[field]',
     'HUB_SETTING_FIELDS.autoSummarizeMaxTokens.default',
     'HUB_SETTING_FIELDS.enableUserScope.default',
@@ -21,19 +23,36 @@ const checks = [
     '写入或更新一条持久记忆',
     'snapshots: {',
   ]],
-  ['lib/note-host.js', [
+  ['packages/notes/lib/note-host.js', [
     "import { withFileLock } from '@deepseek-ai/dsh-atomic-write'",
+    "from 'dsh-memory-hub-core/http-guards'",
+    "from 'dsh-memory-hub-core/recall-usage'",
     'return withFileLock(path, async () => {',
     'function assertRootReachable(root)',
     'expandHomePath',
   ]],
   ['index.js', [
-    'mountModule(\'settings\'',
-    'createHubSettings',
-    "legacyFile: join(memoryRootDir, 'settings.json')",
+    "mountModule('settings'",
+    'acquireHubRuntime',
+    'authoritativeDefaults: true',
+    'embeddedInHub: true',
     'enableUserScope: memoryConfig.enableUserScope',
     'recallEnabled: recallConfig.enabled',
-    "const expand = (text) => text.replace(/^~(?=$|[\\\\/])/, homedir())",
+    "import * as autoMemory from 'dsh-memory-hub-auto-memory'",
+  ]],
+  ['packages/core/lib/runtime.js', [
+    'export function acquireHubRuntime',
+    'export function resolveMemoryRoot',
+    'export function resolveNotesRoot',
+    'return text.replace(/^~(?=$|[\\\\/])/, homedir())',
+    "legacyFile: join(memoryRootDir, 'settings.json')",
+    'HUB_MODULE_PACKAGES',
+  ]],
+  ['packages/core/lib/hub-settings.js', [
+    'export function createHubSettings',
+    'configure(defaults)',
+    'export const HUB_SETTING_FIELDS',
+    'AUTO_MEMORY_SETTING_KEYS',
   ]],
   ['client.js', [
     "const tabs = [\n\t\t\t[\"library\", \"libraryTab\"],\n\t\t\t[\"activity\", \"activityTab\"],\n\t\t\t[\"maintenance\", \"maintenanceTab\"],\n\t\t\t[\"settings\", \"settingsTitle\"]\n\t\t];",

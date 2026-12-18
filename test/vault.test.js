@@ -8,7 +8,7 @@ import {
 import { join, resolve } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { apply } from '../index.js'
-import { apply as vaultApply, VAULT_MARKER_FILENAME, createVault, listFilesRecursive, resolveUserDataDir, resolveVaultDir, snapshotsToPrune, validateVaultDir, vaultDirSource } from '../lib/vault-host.js'
+import { apply as vaultApply, VAULT_MARKER_FILENAME, createVault, listFilesRecursive, resolveUserDataDir, resolveVaultDir, snapshotsToPrune, validateVaultDir, vaultDirSource } from '../packages/vault/lib/vault-host.js'
 
 function fakeCtx() {
   const tools = []

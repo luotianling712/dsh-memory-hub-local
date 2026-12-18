@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Instructions editor",
+    "description": "Edits the global and workspace AGENTS.md instruction chain through /api/memory-hub/instructions with validation and history backups."
+  }
+}

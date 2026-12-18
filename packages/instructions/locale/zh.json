@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "指令编辑",
+    "description": "编辑全局与工作区的 AGENTS.md 指令链，提供 /api/memory-hub/instructions 路由（读写校验、历史备份）。"
+  }
+}

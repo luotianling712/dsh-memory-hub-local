@@ -2,7 +2,7 @@
 // 只测能在没有宿主服务的情况下验证的部分；宿主服务相关路径以语法检查和逻辑审阅为准。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { extractCandidates, compare, isCovered, stripFencedCode, assistantTextFromMessage, assistantTextsFromEvents } from '../lib/extract.js'
+import { extractCandidates, compare, isCovered, stripFencedCode, assistantTextFromMessage, assistantTextsFromEvents } from 'dsh-memory-hub-core/extract'
 
 test('提取强断言候选', () => {
 	const text = '`dsh-auto-memory` 是插件。'

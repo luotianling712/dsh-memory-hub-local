@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session cleanup",
+    "description": "Lists and permanently deletes idle sessions and records when each session was last viewed; the idle-day threshold comes from the shared setting cleanupDays (default 7 days)."
+  }
+}

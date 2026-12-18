@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Data vault",
+    "description": "SHA-256 verified snapshots of memory, notes and the global AGENTS.md: automatic/manual backups, verification, tiered restore and worker-thread snapshots; rebuildable caches and plaintext credentials are excluded by default."
+  }
+}

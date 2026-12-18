@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Notes",
+    "description": "Local Markdown notes: note_* tools, tags, todos, search, session deposit and /api/dsh-note routes. Host half of the Notes tab in the full bundle; integrates and adapts @sivancola/dsh-note (Sivan, MIT)."
+  }
+}

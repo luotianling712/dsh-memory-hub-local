@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "自动会话交接",
+    "description": "上下文压力达到阈值时生成交接单并切换到新会话：提供 handoff_now 工具、/api/memory-hub/handoff 路由与交接配置接口。"
+  }
+}

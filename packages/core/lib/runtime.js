@@ -1,0 +1,152 @@
+// dsh-memory-hub-core/runtime — v2.0.0 拆包后的共享运行时。
+//
+// 8 个子包与整包（dsh-memory-hub-local）在同一进程里共享「同一个记忆根 → 同一个 hub-settings 句柄」：
+//   · 整包 apply 时用完整旧版 Config 取得运行时（authoritativeDefaults: true，整体替换默认基线）；
+//   · 子包单独安装、独立 apply 时也能取得同一份运行时（只贡献自己那份配置默认值）。
+// 句柄对象在重载后保持同一引用，其他模块闭包里的 hubSettings.values() 仍立即看到新基线/新覆盖。
+import { readFileSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { createHubSettings, HUB_SETTINGS_FILENAME } from './hub-settings.js'
+
+/** 进程级注册表的 Symbol（跨多份 core 副本也指向同一个 Map）。 */
+export const RUNTIME_REGISTRY_KEY = Symbol.for('dsh-memory-hub.runtime.v2')
+
+/** 8 个可拆模块的 key（与旧 Config.modules.* 的键一致）。 */
+export const HUB_MODULE_KEYS = Object.freeze([
+  'autoMemory', 'notes', 'recallCheck', 'autoHandoff',
+  'sessionHistory', 'sessionCleanup', 'instructions', 'vault',
+])
+
+/** 独立子包安装时用到的包名（用于贡献者去重与 patch 行 id）。 */
+export const HUB_MODULE_PACKAGES = Object.freeze({
+  autoMemory: 'dsh-memory-hub-auto-memory',
+  notes: 'dsh-memory-hub-notes',
+  recallCheck: 'dsh-memory-hub-recall-check',
+  autoHandoff: 'dsh-memory-hub-auto-handoff',
+  sessionHistory: 'dsh-memory-hub-session-history',
+  sessionCleanup: 'dsh-memory-hub-session-cleanup',
+  instructions: 'dsh-memory-hub-instructions',
+  vault: 'dsh-memory-hub-vault',
+})
+
+/** 展开路径开头的 ~（与旧 index.js 的 resolveNotesRoot 同一口径）。 */
+function expandHome(text) {
+  return text.replace(/^~(?=$|[\\/])/, homedir())
+}
+
+/** 记忆根目录：显式给定则解析为绝对路径，否则 <DSH_HOME>/memory（与 1.0.0 一致）。 */
+export function resolveMemoryRoot(configured) {
+  const value = typeof configured === 'string' ? configured.trim() : ''
+  if (value === '') return join(resolveDshHome(), 'memory')
+  return resolve(expandHome(value))
+}
+
+/** 笔记根目录：显式给定 > DSH_NOTES_DIR > <工作区默认目录>/notes > <home>/notes。 */
+export function resolveNotesRoot(ctx, configured) {
+  const value = typeof configured === 'string' ? configured.trim() : ''
+  if (value !== '') return resolve(expandHome(value))
+  if (typeof process.env.DSH_NOTES_DIR === 'string' && process.env.DSH_NOTES_DIR.trim() !== '') {
+    return resolve(expandHome(process.env.DSH_NOTES_DIR.trim()))
+  }
+  const workingDirectory = ctx && typeof ctx.get === 'function' ? ctx.get('workingDirectory') : undefined
+  const base = typeof workingDirectory?.defaultDirectory === 'string' ? workingDirectory.defaultDirectory : homedir()
+  return join(base, 'notes')
+}
+
+/** 运行时注册表键：存在时取 realpath，Windows 大小写不敏感。 */
+export function runtimeKeyFor(memoryRootDir) {
+  let key = resolve(memoryRootDir)
+  try {
+    key = realpathSync.native(key)
+  } catch {}
+  return process.platform === 'win32' ? key.toLowerCase() : key
+}
+
+/** 取进程级注册表（globalThis 上，跨 HMR 重新 import 仍保留）。 */
+export function hubRuntimeRegistry() {
+  const g = globalThis
+  if (!(g[RUNTIME_REGISTRY_KEY] instanceof Map)) g[RUNTIME_REGISTRY_KEY] = new Map()
+  return g[RUNTIME_REGISTRY_KEY]
+}
+
+function mergedContributorDefaults(contributors) {
+  const out = {}
+  for (const defaults of contributors.values()) {
+    if (defaults === null || typeof defaults !== 'object') continue
+    for (const [key, value] of Object.entries(defaults)) {
+      if (value !== undefined) out[key] = value
+    }
+  }
+  return out
+}
+
+/**
+ * 取得（或创建）共享运行时。
+ * @param {object} [options]
+ * @param {string} [options.memoryDir] 记忆根（决定注册表键；空 = <DSH_HOME>/memory）
+ * @param {string} [options.notesDir] 笔记根（非空时记入运行时，供独立安装的 vault 等使用）
+ * @param {object} [options.defaults] profile 配置提供的默认值（只收 HUB_SETTING_FIELDS 合法字段）
+ * @param {boolean} [options.authoritativeDefaults] true = 整包重载：清掉别的贡献者，整体替换默认基线
+ * @param {string} [options.owner] 默认值贡献者 id（独立子包传自己的包名）
+ * @param {string} [options.pluginVersion] 写入快照/状态用的插件版本
+ * @returns {{key:string,memoryRootDir:string,settings:object,notesRootDir:string,pluginVersion:string,contributors:Map}}
+ */
+export function acquireHubRuntime(options = {}) {
+  const memoryRootDir = resolveMemoryRoot(options.memoryDir)
+  const key = runtimeKeyFor(memoryRootDir)
+  const registry = hubRuntimeRegistry()
+  let entry = registry.get(key)
+  const incoming = options.defaults !== undefined && options.defaults !== null && typeof options.defaults === 'object'
+    ? { ...options.defaults }
+    : undefined
+  if (entry === undefined) {
+    entry = {
+      key,
+      memoryRootDir,
+      contributors: new Map(),
+      settings: null,
+      notesRootDir: '',
+      pluginVersion: '',
+    }
+    entry.settings = createHubSettings(join(memoryRootDir, HUB_SETTINGS_FILENAME), {
+      legacyFile: join(memoryRootDir, 'settings.json'),
+      defaults: incoming,
+    })
+    if (incoming !== undefined) entry.contributors.set(String(options.owner ?? '_default'), incoming)
+    registry.set(key, entry)
+  } else if (incoming !== undefined) {
+    const owner = String(options.owner ?? '_default')
+    if (options.authoritativeDefaults === true) entry.contributors.clear()
+    entry.contributors.set(owner, incoming)
+    entry.settings.configure(mergedContributorDefaults(entry.contributors))
+  }
+  if (typeof options.notesDir === 'string' && options.notesDir.trim() !== '') {
+    entry.notesRootDir = resolve(expandHome(options.notesDir.trim()))
+  }
+  if (typeof options.pluginVersion === 'string' && options.pluginVersion !== '') {
+    entry.pluginVersion = options.pluginVersion
+  }
+  return entry
+}
+
+/** 按记忆根查找已存在的运行时（找不到返回 undefined）。 */
+export function findHubRuntime(memoryDir) {
+  return hubRuntimeRegistry().get(runtimeKeyFor(resolveMemoryRoot(memoryDir)))
+}
+
+/** 读取本包 package.json 的版本号（传 import.meta.url）。 */
+export function readOwnVersion(importMetaUrl) {
+  try {
+    const pkg = JSON.parse(readFileSync(new URL('./package.json', importMetaUrl), 'utf8'))
+    return typeof pkg.version === 'string' ? pkg.version : '0.0.0'
+  } catch {
+    return '0.0.0'
+  }
+}
+
+/** 仅测试/排查使用：清空进程级注册表，不影响磁盘上的 hub-settings.json。 */
+export function clearHubRuntimes() {
+  hubRuntimeRegistry().clear()
+}
