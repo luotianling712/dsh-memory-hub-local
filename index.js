@@ -47,6 +47,22 @@ export const Config = z.object({
   autoSummarizeMaxTokens: z.number().default(HUB_SETTING_FIELDS.autoSummarizeMaxTokens.default),
   minImportance: z.number().default(HUB_SETTING_FIELDS.minImportance.default),
   staleAfterDays: z.number().default(HUB_SETTING_FIELDS.staleAfterDays.default),
+  // ---- 模块开关（v0.5.0）----
+  // 只用某个子集时可在 profile patch 里把不用的模块设为 false：不注册它的工具/路由/监听（启动或重载插件后生效）。
+  // 设置路由始终保留；模块默认全开，保持旧行为。
+  modules: z.object({
+    autoMemory: z.boolean().default(true),
+    notes: z.boolean().default(true),
+    recallCheck: z.boolean().default(true),
+    autoHandoff: z.boolean().default(true),
+    sessionHistory: z.boolean().default(true),
+    sessionCleanup: z.boolean().default(true),
+    instructions: z.boolean().default(true),
+    vault: z.boolean().default(true),
+  }).default({
+    autoMemory: true, notes: true, recallCheck: true, autoHandoff: true,
+    sessionHistory: true, sessionCleanup: true, instructions: true, vault: true,
+  }),
   // ---- 笔记（来自 @sivancola/dsh-note）----
   rootDir: z.string(), // 旧 pack 的顶层写法，保留作兼容；优先用 notes.rootDir
   notes: z.object({
@@ -179,22 +195,25 @@ export function apply(ctx, config = {}) {
     logger: ctx.logger,
   }
 
-  // 逐模块挂载 + 故障隔离：任一块注册抛错只影响自己，不阻断其余模块。
-  const mountModule = (label, mount) => {
+  // 逐模块挂载 + 故障隔离：任一模块被 profile 的 modules.* 关掉就跳过（不注册它的工具/路由/监听）；
+  // 注册抛错只影响自己，不阻断其余模块。设置路由始终保留。
+  const moduleEnabled = (key) => config.modules?.[key] !== false
+  const mountModule = (label, mount, enabled = true) => {
+    if (enabled === false) return
     try {
       mount()
     } catch (error) {
       console.warn(`[dsh-memory-hub-local] ${label} 挂载失败，其余模块继续：`, error)
     }
   }
-  mountModule('auto-memory', () => autoMemory(ctx, { ...memoryConfig, hubSettings }))
-  mountModule('notes', () => notes(ctx, notesConfig))
-  mountModule('recall-check', () => recallCheck(ctx, { ...recallConfig, hubSettings }))
-  mountModule('auto-handoff', () => autoHandoff(ctx, handoffConfig))
-  mountModule('session-history', () => sessionHistory(ctx, { hubSettings }))
-  mountModule('session-cleanup', () => sessionCleanup(ctx, { hubSettings }))
-  mountModule('instructions', () => instructions(ctx))
-  mountModule('vault', () => vaultHost(ctx, vaultConfig))
+  mountModule('auto-memory', () => autoMemory(ctx, { ...memoryConfig, hubSettings }), moduleEnabled('autoMemory'))
+  mountModule('notes', () => notes(ctx, notesConfig), moduleEnabled('notes'))
+  mountModule('recall-check', () => recallCheck(ctx, { ...recallConfig, hubSettings }), moduleEnabled('recallCheck'))
+  mountModule('auto-handoff', () => autoHandoff(ctx, handoffConfig), moduleEnabled('autoHandoff'))
+  mountModule('session-history', () => sessionHistory(ctx, { hubSettings }), moduleEnabled('sessionHistory'))
+  mountModule('session-cleanup', () => sessionCleanup(ctx, { hubSettings }), moduleEnabled('sessionCleanup'))
+  mountModule('instructions', () => instructions(ctx), moduleEnabled('instructions'))
+  mountModule('vault', () => vaultHost(ctx, vaultConfig), moduleEnabled('vault'))
 
   // 设置读写路由：GET 返回当前值与字段范围；POST { patch } 保存（null = 恢复默认）。
   mountModule('settings', () => {

@@ -48,7 +48,8 @@
       prefsCleanupDays: '闲置会话清理：超过多少天没活动就算闲置',
       prefsSessionListLimit: '会话列表每页默认显示条数',
       prefsRecallReportLimit: '自检报告最多列出多少条',
-      prefsRecallEnabled: '每轮回答结束后自动检查漏记的知识',
+      prefsRecallEnabled: '自动检查记忆遗漏的总开关（压缩时自动检查；关闭后只剩手动 recall_check）',
+      prefsRecallOnTurnEnd: '每轮回答结束后也自动检查记忆遗漏（默认关；开启后每轮都跑）',
       prefsRecallInjectReminder: '检查发现遗漏时在下一轮提醒我',
       prefsRecallDedupe: '同一会话内已提醒过的内容不重复提醒',
       prefsSave: '保存设置',
@@ -230,7 +231,8 @@
       prefsCleanupDays: 'Idle cleanup: days without activity to count as idle',
       prefsSessionListLimit: 'Rows per session list page (default)',
       prefsRecallReportLimit: 'Max items listed in a recall report',
-      prefsRecallEnabled: 'After each turn, automatically check for knowledge not yet saved',
+      prefsRecallEnabled: 'Master switch for automatic recall checks (runs on context compaction; off leaves only manual recall_check)',
+      prefsRecallOnTurnEnd: 'Also run the recall check after every turn (off by default; each turn when on)',
       prefsRecallInjectReminder: 'Remind me in the next turn when gaps are found',
       prefsRecallDedupe: 'Within a session, never repeat a reminder already shown',
       prefsSave: 'Save settings',
@@ -1317,7 +1319,7 @@
       ],
       sessions: ['cleanupDays', 'sessionListLimit'],
       vault: ['backupEnabled', 'backupKeep', 'backupHourlyHours', 'backupDailyDays', 'backupIntervalMinutes'],
-      general: ['recallReportLimit', 'recallEnabled', 'recallInjectReminder', 'recallDedupe'],
+      general: ['recallReportLimit', 'recallEnabled', 'recallOnTurnEnd', 'recallInjectReminder', 'recallDedupe'],
     }
     const PREF_ORDER = Object.values(PREF_GROUPS).flat()
 
@@ -1391,6 +1393,7 @@
         sessionListLimit: t('prefsSessionListLimit'),
         recallReportLimit: t('prefsRecallReportLimit'),
         recallEnabled: t('prefsRecallEnabled'),
+        recallOnTurnEnd: t('prefsRecallOnTurnEnd'),
         recallInjectReminder: t('prefsRecallInjectReminder'),
         recallDedupe: t('prefsRecallDedupe'),
         backupEnabled: t('prefsBackupEnabled'),

@@ -22,7 +22,8 @@
 5. `memory_read`：输出 schema 与渲染增加 `snapshots`（`includeHistory` 时列出本地快照）。
 6. `/api/auto-memory/config.get` / `config.set`：`config.get` 的 `effective` 直接取 `hubSettings.values()`；
    `config.set` 只接受 `AUTO_MEMORY_SETTING_KEYS` 内的字段并交给 `hubSettings.update` 统一校验/加锁/落盘/通知
-   （非法值整体 400、`null` 恢复默认）。
+   （非法值整体 400、`null` 恢复默认）。v0.5.0：`config.get` 的 `sources` 非覆盖字段改标 `"default"`
+   （原 `"profile"` 会把内置默认也误标为 profile）；`override` 不变。
 7. 文案中文化：7 个 `memory_*` 工具描述、参数描述、静态报错与超长报错统一为中文。
 
 ## lib/note-host.js（上游源码）
@@ -58,6 +59,11 @@
    增加「存储位置」输入与「保存位置」按钮（`set-dir`）；`vaultDesc` 去掉写死的固定盘符文案。
    注意：`tools/build-client.mjs` 以当前 `client.js` 作为源切分两个 mount 函数，以上改动
    保留在 `client.js` 的 amBody/ntBody 与 tail 中，改完必须重新拼装。
+   v0.5.0：通用组新增 `recallOnTurnEnd` 与中英文标签（每轮结束也自动检查，默认关）；`recallEnabled`
+   标签改为自动自检总开关（压缩时点；手动 `recall_check` 始终可用）。
+4. v0.5.0：内嵌上游 bundle 的旧术语清理——`setMaxBytes`「注入预算→每轮自动带入记忆的大小上限（字节）」、
+   「自动固化→自动整理并保存记忆」等中英文 15 处；改的是 `client.js` 的 amBody 文本，再由
+   `tools/build-client.mjs` 重拼（可重复运行、幂等）。
 
 ## 其他自有模块（非上游，无需补丁）
 
@@ -68,3 +74,8 @@
 `defaultVaultDir()` + 可写/路径校验 + `set-dir` 动作 + 状态字段 `dirSource/configuredDir/writable/dirError`；
 v0.3.27 新增 `desktop-userdata` 数据集与 `resolveUserDataDir()`（跳过 Chromium 缓存目录与锁文件，
 不单独监听；`userDataDir` 进入校验与状态；`index.js` 的 `backup` schema 增加 `userDataDir`）。
+
+v0.5.0 补充：`lib/extract.js` 是候选判定唯一实现（插件 `recall-check-host.js` 与
+`tools/session-recall-check-cli.js` 都 import 它；工作区 `tools/session-recall-check.js` 只是转发到 CLI 的薄包装）；
+`index.js` 的 Config 新增 `modules.*`（默认全 true，设为 false 的模块不注册工具/路由/监听，重载插件后生效）；
+`lib/hub-settings.js` 新增 `recallOnTurnEnd`（默认 false）。`VERSIONING.md` 定义 n.n.n 版本规则（自 v0.5.0 起）。

@@ -210,7 +210,7 @@ test('v0.3.24：autoSummarizeMaxTokens 立即同步到记忆 live 配置（confi
     const read = async () => (await cfgGet.fetch(new Request('http://127.0.0.1/api/auto-memory/config.get'))).json()
     const before = await read()
     assert.equal(before.effective.autoSummarizeMaxTokens, 4096)
-    assert.equal(before.sources.autoSummarizeMaxTokens, 'profile')
+    assert.equal(before.sources.autoSummarizeMaxTokens, 'default')
 
     const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
     const saved = await callRoute(route, { method: 'POST', body: { patch: { autoSummarizeMaxTokens: 8192 } } })
@@ -223,7 +223,7 @@ test('v0.3.24：autoSummarizeMaxTokens 立即同步到记忆 live 配置（confi
     assert.equal(reset.status, 200)
     const back = await read()
     assert.equal(back.effective.autoSummarizeMaxTokens, 4096)
-    assert.equal(back.sources.autoSummarizeMaxTokens, 'profile')
+    assert.equal(back.sources.autoSummarizeMaxTokens, 'default')
   } finally {
     h.restore()
   }
@@ -256,8 +256,8 @@ test('v0.3.24：自检三开关运行时生效——recallEnabled 关自动自�
       return r
     }
 
-    // 1. recallEnabled=false：turn/end 不跑自动自检、不写报告；手动 recall_check 仍可用
-    await patch({ recallEnabled: false })
+    // 1. recallEnabled=false（总开关关）：即使开了每轮自检也不跑；手动 recall_check 仍可用
+    await patch({ recallOnTurnEnd: true, recallEnabled: false })
     fire('turn/end')
     await new Promise((resolve) => setTimeout(resolve, 60))
     assert.equal(injected.length, 0)
@@ -292,6 +292,56 @@ test('v0.3.24：自检三开关运行时生效——recallEnabled 关自动自�
     fire('compaction/summary')
     const second = await waitFor(() => injected.length > before)
     assert.ok(second, 'dedupe=false 时 compaction 时点也应再次注入')
+  } finally {
+    h.restore()
+  }
+})
+
+test('v0.5.0：默认只在压缩时自动自检——turn/end 默认不跑不写报告，compaction 仍跑；recallOnTurnEnd 可显式打开每轮', async () => {
+  const injected = []
+  const h = mount({}, { agents: { get: () => ({ inject: (message) => injected.push(message) }) } })
+  try {
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = [{
+      type: 'assistant/message',
+      seq: 1,
+      time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '这套取数流程必须走 `frobnicateWidget(42)`，否则会漏项。' }] } },
+    }]
+    const session = { id: 'session-rt02', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(session, { type, seq: 9, time: Date.now(), data })
+    }
+    const reportFile = join(h.dshHome, 'storages', 'dsh-recall-check', 'reports', 'session-rt02.md')
+    const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+    const g = await callRoute(route)
+    assert.equal(g.body.values.recallEnabled, true)
+    assert.equal(g.body.values.recallOnTurnEnd, false)
+    assert.equal(g.body.fields.recallOnTurnEnd.default, false)
+
+    // 默认：每轮结束不自动自检、不写报告
+    emit('turn/end')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(injected.length, 0)
+    assert.equal(existsSync(reportFile), false)
+
+    // 压缩时点仍自动自检并注入提醒
+    emit('compaction/summary', { summary: [{ type: 'text', text: '摘要' }] })
+    const first = await waitFor(() => injected.find((item) => String(item?.content?.[0]?.text ?? '').includes('frobnicateWidget')))
+    assert.ok(first, '压缩时点默认仍应自动自检并注入提醒')
+    assert.equal(existsSync(reportFile), true)
+
+    // 显式打开每轮自检：先用一条新的助手消息产生新候选，再触发 turn/end
+    const saved = await callRoute(route, { method: 'POST', body: { patch: { recallOnTurnEnd: true } } })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.body.values.recallOnTurnEnd, true)
+    emit('assistant/message', { message: { content: [{ type: 'text', text: '另一条必须走 `quuxifyGizmo(99)` 才能取到结果。' }] } })
+    const before = injected.length
+    emit('turn/end')
+    const second = await waitFor(() => injected.length > before && injected.find((item) => String(item?.content?.[0]?.text ?? '').includes('quuxifyGizmo')))
+    assert.ok(second, '打开 recallOnTurnEnd 后每轮结束应自动自检并提醒新候选')
   } finally {
     h.restore()
   }
@@ -344,6 +394,9 @@ test('v0.3.29：默认基线两端口径一致——无覆盖值时 hub-settings
     for (const k of ['maxBytes', 'enableUserScope', 'minImportance', 'staleAfterDays', 'autoSummarize', 'autoSummarizeMaxMemories', 'autoSummarizeMaxTokens']) {
       assert.equal(before.effective[k], g.body.values[k], k + ' must match hub-settings values')
     }
+    // v0.5.0：非覆盖来源统一标 default（不再把内置默认/基线误标成 profile）
+    assert.equal(before.sources.maxBytes, 'default')
+    assert.equal(before.sources.autoSummarize, 'default')
     const saved = await callRoute(route, { method: 'POST', body: { patch: { autoSummarize: false } } })
     assert.equal(saved.status, 200)
     assert.equal((await read()).effective.autoSummarize, false)

@@ -2,7 +2,7 @@
 // 覆盖三块是否都挂上、依赖是否合并、配置是否正确透传、数据目录是否真正生效。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { apply, Config, inject, name } from '../index.js'
@@ -156,4 +156,36 @@ test('notes.rootDir 为空时笔记库默认取工作目录下的 notes（此处
   })
   const writeNote = tools.find((t) => t.name === 'note_write')
   assert.ok(writeNote, 'note_write 应注册')
+})
+
+test('v0.5.0：modules.* 可停用模块——关闭的模块不注册工具/路由，其余照常、设置路由保留', () => {
+  const { tools, routes } = mount({ modules: { notes: false, recallCheck: false, vault: false } })
+  const names = tools.map((t) => t.name)
+  assert.equal(names.includes('memory_write'), true, 'auto-memory 默认仍开')
+  assert.equal(names.includes('note_write'), false)
+  assert.equal(names.includes('note_read'), false)
+  assert.equal(names.includes('recall_check'), false)
+  assert.equal(routes.some((r) => r.path === '/api/dsh-note'), false)
+  assert.equal(routes.some((r) => r.path === '/api/memory-hub/vault'), false)
+  assert.equal(routes.some((r) => r.path === '/api/memory-hub/settings'), true, '设置路由始终保留')
+})
+
+test('v0.5.0：modules 默认全开（Config 默认值与未传 modules 的挂载行为）', () => {
+  const cfg = Config({})
+  assert.equal(cfg.modules.autoMemory, true)
+  assert.equal(cfg.modules.notes, true)
+  assert.equal(cfg.modules.vault, true)
+  const { tools } = mount()
+  assert.ok(tools.some((t) => t.name === 'note_write'))
+  assert.ok(tools.some((t) => t.name === 'recall_check'))
+})
+
+test('v0.5.0：版本号规则 n.n.n 落档——package 版本三段、VERSIONING.md 随包且写明三档含义', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.match(pkg.version, /^\d+\.\d+\.\d+$/)
+  assert.ok(pkg.files.includes('VERSIONING.md'))
+  const doc = new URL('../VERSIONING.md', import.meta.url)
+  assert.equal(existsSync(doc), true)
+  const text = readFileSync(doc, 'utf8')
+  for (const clue of ['第一位', '重大', '第二位', '一般', '第三位', '极小']) assert.ok(text.includes(clue), 'VERSIONING.md 缺少: ' + clue)
 })

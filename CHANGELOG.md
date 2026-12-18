@@ -3,6 +3,17 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 0.5.0 — 2026-12-18
+
+**版本号规则调整（自本版生效）**：`n.n.n`＝主版本.次版本.修订号——第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改值、文案、小修复）。本版含行为改进，按新规为「一般版本更新」：0.4.7 → 0.5.0。完整定义见随包发布的 `VERSIONING.md`；更早的标签不追溯改写。
+
+- **每轮自动自检默认关闭**：`recallEnabled` 仍为自动自检总开关（默认开，上下文压缩时自动检查）；新增 `recallOnTurnEnd`（默认 false）控制每轮 `turn/end` 是否也自动自检，设置页与中英文标签同步（设置共 26 个字段）。评估 5 份历史自检报告：125 个候选、强断言未覆盖 14 个，逐条看都是路径/文件名/一次性标识符等现场值，每轮全量重扫的噪声大于收益；手动 `recall_check` 工具与压缩时点自检不受影响。
+- **收尾工具与插件共用唯一判定**：工作区 `tools/session-recall-check.js` 改为薄包装，转发到工程 `tools/session-recall-check-cli.js`；候选提取、强弱判定、覆盖比较只 import `lib/extract.js`（唯一实现），删除 CLI 里重复的 STRONG_CUES/TOKEN_PATTERNS/extractCandidates/isCovered 等副本；notes 默认 `<cwd>/notes`（不再写死本机路径）。新增 4 条测试覆盖判定去重、zstd 多帧读取、语料默认路径与端到端退出码。
+- **`/api/auto-memory/config.get` 的 `sources` 语义修正**：非覆盖字段由误导性的 `"profile"` 改为 `"default"`（未覆盖＝默认基线，可能来自 profile 或内置默认）；`override` 不变。
+- **子模块开关（启动时）**：Config 新增 `modules.{autoMemory,notes,recallCheck,autoHandoff,sessionHistory,sessionCleanup,instructions,vault}`，默认全 true；设为 false 的模块不注册工具、路由或监听（设置路由保留），改后重载插件生效。这是同包内开关，不是独立拆包。
+- **上游内嵌 client 旧术语清理**：client.js 里「注入预算」「自动固化」等 15 处中英文旧文案改为当前用词（每轮自动带入记忆的大小上限 / 自动整理并保存记忆），并用 `tools/build-client.mjs` 重建 client.js 验证幂等；README 的旧描述同步。
+- 测试 **102/102 通过**；`VERSIONING.md` 新增并加入 package files。
+
 ## 0.4.7 — 2026-12-18
 
 - 设置单一来源继续收口：`auto-memory-host.js` 删除重复的 `SETTABLE_FIELDS` 白名单与范围校验，字段名统一取 `hub-settings.js` 的 `AUTO_MEMORY_SETTING_KEYS`（8 个共享字段）；`Config` 默认值、`memoryLimits()` 的兜底也改从 `HUB_SETTING_FIELDS` 取。
