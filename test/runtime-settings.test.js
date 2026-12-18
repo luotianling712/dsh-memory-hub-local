@@ -869,3 +869,119 @@ test('v2.7.0：turn/end 自检结果留给界面（结束即可见）；提示�
     h.restore()
   }
 })
+
+test('v2.8.0：零候选的 turn/end 不再静默——有助手正文就注入结论复盘提醒；同一批正文不重复、不产生界面提示', async () => {
+  const injected = []
+  const h = await mount({}, { agents: { get: () => ({ inject: (message) => injected.push(message) }) } })
+  try {
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = []
+    const session = { id: 'session-rt06', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(session, { type, seq: 9, time: Date.now(), data })
+    }
+    const noticeRoute = h.routes.find((r) => r.path === '/api/memory-hub/recall-notice')
+    const reportFile = join(h.dshHome, 'storages', 'dsh-recall-check', 'reports', 'session-rt06.md')
+
+    // 没有助手正文（例如空白轮次）：零候选不注入，避免无意义提醒
+    const quiet = { id: 'session-rt06b', header: { cwd }, snapshotEvents: () => [] }
+    for (const listener of listeners) listener(quiet, { type: 'turn/end', seq: 9, time: Date.now(), data: {} })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(injected.length, 0, '没有助手正文的轮次不发结论复盘提醒')
+
+    // 纯决策/流程结论，没有任何反引号技术断言词
+    events.push({
+      type: 'assistant/message', seq: 1, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '以后交付都按这个顺序：先给结论，再给证据，最后列待办；对外材料一律不带内部路径。' }] } },
+    })
+    emit('assistant/message', events[0].data)
+    emit('turn/end')
+    const first = await waitFor(() => (injected.length === 1 ? injected[0] : undefined))
+    const t1 = String(first?.content?.[0]?.text ?? '')
+    assert.match(t1, /\[记忆自检\]/)
+    assert.match(t1, /没有新的未记录技术断言候选/)
+    assert.match(t1, /不是全面价值判断/)
+    assert.match(t1, /决策、方法\/流程、边界条件、教训、验证数据或偏好/)
+    assert.match(t1, /memory_write 或 note_write/)
+    assert.match(String(first?.source?.kind ?? ''), /dsh-recall-check/)
+    // 零候选只是不发「候选」提醒：不写报告、不产生界面提示
+    assert.equal(existsSync(reportFile), false, '零候选不写自检报告（与旧行为一致）')
+    assert.deepEqual((await callRoute(noticeRoute)).body.notices, [])
+
+    // 同一批正文再来一次 turn/end：不重复注入
+    emit('turn/end')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(injected.length, 1, '同一批正文不重复发结论复盘提醒')
+
+    // compaction 时点不加结论复盘提醒
+    emit('compaction/summary', { summary: [{ type: 'text', text: '摘要' }] })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(injected.length, 1, 'compaction 时点只在有候选时提醒，不额外发结论复盘')
+
+    // 新一轮有新的助手正文（仍无技术断言词）：再次提醒
+    events.push({
+      type: 'assistant/message', seq: 2, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '另外记住：方案评审必须先写失败场景，再写通过标准。' }] } },
+    })
+    emit('assistant/message', events[1].data)
+    emit('turn/end')
+    const second = await waitFor(() => (injected.length === 2 ? injected[1] : undefined))
+    assert.match(String(second?.content?.[0]?.text ?? ''), /没有新的未记录技术断言候选/)
+  } finally {
+    h.restore()
+  }
+})
+
+test('v2.8.0：有候选时只发一条候选提醒（不叠加仅复盘）；recallInjectReminder=false 时零候选也不注入', async () => {
+  const injected = []
+  const h = await mount({}, { agents: { get: () => ({ inject: (message) => injected.push(message) }) } })
+  try {
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = [{
+      type: 'assistant/message', seq: 1, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '这套取数流程必须走 `frobnicateWidget(42)`，否则会漏项。' }] } },
+    }]
+    const session = { id: 'session-rt07', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(session, { type, seq: 9, time: Date.now(), data })
+    }
+    const settingsRoute = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+
+    // 第一轮有候选：只发候选提醒，不叠加结论复盘提醒
+    emit('turn/end')
+    const first = await waitFor(() => (injected.length === 1 ? injected[0] : undefined))
+    const t1 = String(first?.content?.[0]?.text ?? '')
+    assert.match(t1, /frobnicateWidget/)
+    assert.doesNotMatch(t1, /没有新的未记录技术断言候选/)
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    assert.equal(injected.length, 1, '有候选时一轮只发一条提醒')
+
+    // 下一轮纯结论（无技术断言词），已有候选已提醒过 → 结论复盘提醒补上
+    events.push({
+      type: 'assistant/message', seq: 2, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '还有一条结论：遇到同类流程都先跑校验，再动数据。' }] } },
+    })
+    emit('assistant/message', events[1].data)
+    emit('turn/end')
+    const second = await waitFor(() => (injected.length === 2 ? injected[1] : undefined))
+    assert.match(String(second?.content?.[0]?.text ?? ''), /没有新的未记录技术断言候选/)
+
+    // 关掉 recallInjectReminder：零候选的 turn/end 也不再注入
+    const off = await callRoute(settingsRoute, { method: 'POST', body: { patch: { recallInjectReminder: false } } })
+    assert.equal(off.status, 200)
+    events.push({
+      type: 'assistant/message', seq: 3, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '再补充一个约定：材料归档前先核对版本号。' }] } },
+    })
+    emit('assistant/message', events[2].data)
+    emit('turn/end')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(injected.length, 2, 'recallInjectReminder=false 时不注入（含仅结论复盘提醒）')
+  } finally {
+    h.restore()
+  }
+})

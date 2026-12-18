@@ -114,6 +114,13 @@ const REPORT_SCOPE_NOTE = [
 const CONCLUSION_REVIEW_HINT = '注意：本检查只做技术断言词（文件名、路径、接口名等）的词面覆盖，不是全面价值判断；候选为空或只是现场文件名，不等于本轮没有值得记的结论。请同时回看整轮：有无值得长期保留的决策、方法/流程、边界条件、教训、验证数据或偏好？有则用 memory_write 或 note_write 记下（笔记索引自动生成，无需手登记 note-index）。'
 
 /**
+ * v2.8.0：「零候选也做结论复盘」。旧行为在 missing/fresh 为空时直接静默 return，
+ * v2.6.2 加进提醒里的结论复盘清单根本发不出去。现在 turn/end 只要本轮有助手正文，
+ * 就会发一条简短复盘提醒（无新候选时走这条；有候选时仍走原来的候选提醒，不重复发）。
+ */
+const CONCLUSION_REVIEW_ONLY_HEAD = '[记忆自检] 本轮词面覆盖检查没有新的未记录技术断言候选。'
+
+/**
  * v2.7.0：「结束即可见」提示。turn/end 自检发现新候选时，宿主把一条提示留在内存里，
  * 客户端每 2 秒轮询取走并显示；不写会话日志、不启动新 step（next-step 提醒仍照旧注入）。
  */
@@ -208,6 +215,10 @@ export function apply(ctx, config = {}) {
 	const seededSessions = new Set()
 	/** 每个会话已经提醒过的强断言 token */
 	const reportedBySession = new Map()
+	/** v2.8.0：每个会话在上一次 turn/end 时已处理过的助手正文条数（判断本轮有无新正文） */
+	const turnTextCursor = new Map()
+	/** v2.8.0：每个会话最近一次注入候选（技术断言词）提醒时的助手正文条数；同一批正文不重复发结论复盘提醒 */
+	const lastReminderTextCount = new Map()
 	/** 会话记忆模式（auto-memory 的 session-memory-modes 旁车文件）：off 时跳过自动自检。 */
 	const memoryModeOf = (ctx, session, memoryDir) => {
 		try {
@@ -320,23 +331,73 @@ export function apply(ctx, config = {}) {
 	 * 后者触发时 agent 正在销毁，依赖它的调用会被中断——`dsh-auto-memory`
 	 * 的自动固化就是这样 44 次全部 aborted、静默失败的。
 	 */
+	/** v2.8.0：把一条提醒排进该会话的 next-step 队列（依赖此前已有的 reentry 延迟约定）。 */
+	const queueInject = (session, text) => {
+		queueMicrotask(() => {
+			try {
+				ctx.get('agents')
+					?.get?.(session.id)
+					?.inject?.(
+						createUserMessage({
+							content: [{ type: 'text', text }],
+							source: { kind: 'dsh-recall-check' },
+						}),
+					)
+			} catch {}
+		})
+	}
+
+	/** v2.8.0：本次 turn/end 看到的助手正文条数；hasNew=自上次 turn/end 以来是否有新正文。 */
+	const noteTurnText = (session) => {
+		const total = textsFor(session).length
+		const cursor = turnTextCursor.get(session.id) ?? 0
+		turnTextCursor.set(session.id, total)
+		return { total, hasNew: total > cursor }
+	}
+
+	/**
+	 * v2.8.0：turn/end 没有发出「技术断言词候选」提醒时，只要本轮有新的助手正文，
+	 * 就发一条结论复盘提醒（价值判断与写入由主模型完成，不额外调 LLM）。
+	 * 同一批正文如果已经发过候选提醒（lastReminderTextCount 已追平），不重复发。
+	 */
+	const queueConclusionReview = (session, turnState) => {
+		if (!turnState || !turnState.hasNew) return false
+		if ((lastReminderTextCount.get(session.id) ?? -1) >= turnState.total) return false
+		if (!settingFlag('recallInjectReminder', cfg.injectReminder)) return false
+		const text = CONCLUSION_REVIEW_ONLY_HEAD + CONCLUSION_REVIEW_HINT + '不确定值不值得记的可以跳过。'
+		queueInject(session, text)
+		return true
+	}
+
 	/**
 	 * 跑一次自检并把候选摘要注入会话。`reason` 决定提醒文案：
 	 * `turn/end` 是本轮收尾，`compaction` 是上下文刚压缩（原文已移出窗口，最危险）。
 	 * 两个时点共用同一份去重集合，避免同一 token 反复提醒。
+	 * v2.8.0：turn/end 在零候选/无新候选时不再静默，改为发一条结论复盘提醒（见 queueConclusionReview）。
 	 */
 	const selfCheck = (session, reason) => {
 		try {
 			const result = checkSession(session, cfg, textsFor(session))
+			const turnState = reason === 'turn/end' ? noteTurnText(session) : null
 			if (result.missing.length === 0) {
 				reportedBySession.delete(session.id)
-				try { recordHubRuntimeActivity(cfg.runtime, 'recall', { sessionId: session.id, reason, missing: 0, fresh: 0, injected: false }) } catch {}
+				const reviewOnly = queueConclusionReview(session, turnState)
+				try {
+					recordHubRuntimeActivity(cfg.runtime, 'recall', {
+						sessionId: session.id, reason, missing: 0, fresh: 0, injected: reviewOnly === true, ...(reviewOnly ? { reviewOnly: true } : {}),
+					})
+				} catch {}
 				return
 			}
 			const reported = reportedBySession.get(session.id) ?? new Set()
 			const fresh = settingFlag('recallDedupe', cfg.dedupe) ? result.missing.filter((m) => !reported.has(m.token)) : result.missing
 			if (fresh.length === 0) {
-				try { recordHubRuntimeActivity(cfg.runtime, 'recall', { sessionId: session.id, reason, missing: result.missing.length, fresh: 0, injected: false }) } catch {}
+				const reviewOnly = queueConclusionReview(session, turnState)
+				try {
+					recordHubRuntimeActivity(cfg.runtime, 'recall', {
+						sessionId: session.id, reason, missing: result.missing.length, fresh: 0, injected: reviewOnly === true, ...(reviewOnly ? { reviewOnly: true } : {}),
+					})
+				} catch {}
 				return
 			}
 			const report = renderReport(result, reportLimit())
@@ -360,6 +421,8 @@ export function apply(ctx, config = {}) {
 				})
 			} catch {}
 			if (!injectReminder) return
+			// v2.8.0：这一批正文已经有候选提醒发出，记下正文条数，之后同一批正文不再补发「仅结论复盘」提醒。
+			lastReminderTextCount.set(session.id, textsFor(session).length)
 			const list = fresh
 				.slice(0, 8)
 				.map((m) => `\`${m.token}\``)
@@ -390,18 +453,7 @@ export function apply(ctx, config = {}) {
 			 * `agent.inject()` 会向该会话写入 `agent/inbox/spliced`，
 			 * 同步调用会撞上 reentry 保护而被抛出。必须推迟到本轮发布结束之后。
 			 */
-			queueMicrotask(() => {
-				try {
-					ctx.get('agents')
-						?.get?.(session.id)
-						?.inject?.(
-							createUserMessage({
-								content: [{ type: 'text', text }],
-								source: { kind: 'dsh-recall-check' },
-							}),
-						)
-				} catch {}
-			})
+			queueInject(session, text)
 		} catch {
 			// 自检失败不得影响会话
 		}
@@ -463,6 +515,8 @@ export function apply(ctx, config = {}) {
 		textsBySession.delete(session.id)
 		seededSessions.delete(session.id)
 		reportedBySession.delete(session.id)
+		turnTextCursor.delete(session.id)
+		lastReminderTextCount.delete(session.id)
 	})
 
 	console.log('[dsh-recall-check] ready — tool "recall_check" + 每轮结束 / compaction / 自动交接前自检（每轮默认开启，可显式关闭 recallOnTurnEnd=false）')

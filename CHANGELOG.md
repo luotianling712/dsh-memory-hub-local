@@ -3,6 +3,16 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.8.0 — 2026-12-19
+
+**一般版本更新（自检「零候选也做结论复盘」提醒：turn/end 不再静默）**：
+
+- 起因（用户指正「目前的自动记录还是只检测记录专有词」，并选定按最优方案）：候选抽取确实仍只用反引号内技术断言词；v2.6.2 只是把「词面覆盖 ≠ 价值判断」写进提醒/报告，v2.7.0 只是把「有候选时」的提醒送到界面；`selfCheck` 在 `missing.length===0` 或 `fresh.length===0` 时直接 return，一轮只有决策/方法/边界/教训/验证数据时连结论复盘清单都不会发。属于用户明确要求的改动，按 SCORING §3 例外执行。
+- 实现（`packages/recall-check/lib/recall-check-host.js`，+82 行）：`selfCheck` 的 turn/end 零候选/无新候选分支先调 `queueConclusionReview`——只要本轮有新的助手正文（`turnTextCursor` 比较上次 turn/end 处理到的条数）且 `recallInjectReminder` 开着，就向前一步注入一条仅结论复盘提醒（`[记忆自检] 本轮词面覆盖检查没有新的未记录技术断言候选。` + 既有 `CONCLUSION_REVIEW_HINT` + 跳过句，213 字/557 B）。有候选时只发候选提醒、不叠加（`lastReminderTextCount` 记下正文条数）；同一批正文不重复；空白轮次、compaction/handoff、子代理、`off` 模式不发；`recallEnabled`/`recallOnTurnEnd`/`recallInjectReminder` 过滤沿用。零候选仍不写报告、不发界面提示；`activity.recall.injected` 反映是否实际注入任一种提醒，仅复盘时带 `reviewOnly:true`。不新增 LLM 调用/设置/依赖，候选抽取算法不变，`client.js` 未改。
+- 测试：`test/runtime-settings.test.js` 新增 v2.8.0 两条用例（零候选纯结论→注入复盘提醒且无报告/无界面提示、空白轮次不发、同批正文不重复、compaction 不发、新正文再发；有候选只发候选提醒、下一轮纯结论补发、`recallInjectReminder=false` 不注入）。**自有 134/134**、vendor 30 files/299 tests、补丁锚点全过、lint 0 error。
+- **评分（SCORING v1.3）**：W=2（中修，动工前登记）；v2.7.0→v2.8.0 总分 **81.05→81.55（Δ+0.50）**；准确性 9.5→10.0（覆盖零候选静默盲区）、成本 6.0→5.5（每轮有正文多一条 557 B 提醒注入）、其余持平；ROI **0.25 分/点**。G1–G7 全过 → `publishable=true、meaningful=false` → **收尾性提升**（用户明确要求，按 §3 例外发布；停止继续自动启动下一项功能候选）。详见 `REVIEW-20261219-v2.8.0.md`、`scores/v2.8.0.json`。
+- 在线：热升级 install_bundle `applied` → `include:memory-hub` false→true 重挂 → status `version=installedVersion=2.8.0, restartRequired=false`、8/8 loaded。
+
 ## 2.7.0 — 2026-12-18
 
 **一般版本更新（「结束即可见」自检提示：turn/end 送达修复）**：
