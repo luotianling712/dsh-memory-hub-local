@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-hub-local",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "private": true,
   "description": "Unified Memory Hub for DeepSeek: persistent memory, local Markdown notes, recall self-check (also at context-compaction points), automatic session handoff, session-history search and AGENTS.md editing behind one panel. Integrates dsh-auto-memory (AskTheWay, MIT) and @sivancola/dsh-note (Sivan, MIT); see THIRD-PARTY-NOTICES.md.",
   "type": "module",
