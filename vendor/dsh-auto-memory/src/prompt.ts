@@ -111,40 +111,16 @@ export function renderMemoryIndexDetail(store: MemoryStore, config: Config, cwd:
   if (Buffer.byteLength(index, 'utf8') <= budget) {
     text = index
   } else {
-    // 1.7.0:name → keywords 映射(仅超预算重排需要——审查 major 修复:从预算判断前
-    // 未超预算时零额外 IO。别名按作用域绑定，同名项目不会覆盖用户记忆。
-    const hasQuery = query !== undefined && query.trim().length > 0
-    const keywordsByName = new Map<string, string>()
-    if (hasQuery) {
-      for (const record of store.listAllSync(cwd, config.enableUserScope)) {
-        if (record.keywords?.length) keywordsByName.set(`${record.scope}:${record.name}`, record.keywords.join(' '))
-      }
-    }
-    // 超预算:两层保底配额装填(1.9.0;审查 major 修复后重写为统一管道)。
-    // 顺序纪律:**先在原始行序上切层**(## User / ## Project 小节),再在各池
-    // 内部做相关性重排——重排在切层前会让池间行序交错、层归属错位(审查)。
-    // 装填:project(本工作区)保底 60% 净预算;user 竞争剩余 + project 余量;
-    // 两池未装填行按原序回流吃掉全部剩余。展示序=原始索引行序(装填只决定
-    // 谁活下来,不改变注入文本的行序——KV 前缀稳定);单层部署走同一管道
-    // (无 user 池时 project 池=全部行,行为与旧统一截断等价)。
+    // 2.4.0（2026-12-18 架构复核 major）：超预算时不再用当前 query 做相关性重排/决定谁被丢。
+    // 旧行为让同一份索引随提问不同而暴露不同规则，缺哪条还难以察觉（仅有末尾 truncated 提示）。
+    // 新策略是确定性的：标题/小节行与 pinned(📌) 排最前，其余严格保持原始索引行序（与 query 无关）。
+    // 需要“永远常驻”的记忆就用 pinned；真要精简靠内容治理（memory-lint / note-index）。
+    // 两层保底配额仍保留：project 先拿 60% 净预算，user 用剩余 + project 余量；两池未装填行按原序回流。
     const twoLayer = sections.length === 2
     const userPool = twoLayer ? rawLines.filter(row => row.scope === 'user') : []
     const projectPool = twoLayer ? rawLines.filter(row => row.scope === 'project') : rawLines
-    const scoreOf = ({ text: line, name, scope }: Row): number => {
-      if (name === undefined) return 2 // 标题/小节行:保顶,不参与重排
-      if (line.includes(' 📌')) return 2 // pinned 领先承诺(MEMORY_POLICY_TEXT 对用户的契约)
-      // 行内可评文本 = 链接后的摘要段(' — ' 之后) + 标题段([...] 内);
-      // 方向(审查 major 修正):descriptionCoverage(gold, produced) 的分母是
-      // gold——检索相关性应为"查询词被行覆盖"(query 作 gold),行作 produced。
-      const titlePart = line.replace(/^- \[|\].*$/, '') || name
-      const descPart = line.replace(/^- \[.*\]\([^)]*\.md\)\s*—?\s*/, '')
-      // 1.7.0:keywords 不进索引行(预算纪律),但参与相关性打分(语义泛化)
-      const kwPart = keywordsByName.get(`${scope}:${name}`) ?? ''
-      return descriptionCoverage(query ?? '', `${titlePart} ${descPart} ${kwPart}`)
-    }
     const reorder = (pool: Row[]): Row[] => {
-      if (!hasQuery) return pool
-      const scored = pool.map((line, i) => ({ line, i, score: scoreOf(line) }))
+      const scored = pool.map((line, i) => ({ line, i, score: line.name === undefined || line.text.includes(' 📌') ? 2 : 0 }))
       scored.sort((a, b) => b.score - a.score || a.i - b.i) // 稳定:同分保持原序
       return scored.map(entry => entry.line)
     }

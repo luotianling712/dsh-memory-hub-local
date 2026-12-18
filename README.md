@@ -12,6 +12,7 @@
 清理本机 profile 中已迁移的旧运行时可调项（只留路径锚点）。详细见 `CHANGELOG.md`。
 **v2.2.1（默认值调整）**：把此前实际在用的备份保留窗口定为内置默认——`backupHourlyHours` 24 → 6、`backupDailyDays` 7 → 3（`backupIntervalMinutes` 仍为 30；其余 28 个字段默认值不变）；热升级时按内置默认指纹重建共享设置句柄，新默认立即生效。详细见 `CHANGELOG.md`。
 **v2.3.0（备份覆盖扩展）**：用户自建 skill 层 `$DSH_HOME/skills` 纳入数据保险库 core（默认 `backup.full=false` 也备份）；`full=true` 时仍只归 `skills` 数据集不重复进 `home-extra`；skill 目录有递归监听，缺失/为空时随 core 自动恢复。详细见 `CHANGELOG.md`。
+**v2.4.0（注入确定性与热升级自检）**：记忆索引超 `maxBytes` 时不再按当前 query 相关性重排/丢行——标题/小节与 pinned(📌) 优先，其余保持原序；status 增加 `installedVersion` / `restartRequired` / `reloadHint`。详细见 `CHANGELOG.md`。
 
 ## 统一界面
 

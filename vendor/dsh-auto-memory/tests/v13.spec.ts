@@ -63,16 +63,17 @@ describe('#18 相关性截断', () => {
     expect(a.text).toBe(b.text)
     expect(a.truncated.length).toBeGreaterThan(0)
   })
-  it('带 query:相关行优先保留(pinned 仍领先;展示序恢复)', async () => {
+  it('v2.4.0 带 query 不再改变存活集合（确定性：pinned 优先 + 原序，query 无关）', async () => {
     await store.write({ name: 'pg-lesson', description: 'PostgreSQL 连接池部署教训', type: 'user', body: 'b' }, 'user')
     await store.write({ name: 'ui-color', description: '前端配色方案', type: 'user', body: 'b' }, 'user')
     for (let i = 0; i < 20; i++) {
       await store.write({ name: `fill-${String(i).padStart(2, '0')}`, description: `填充 ${i} ${'长'.repeat(18)}`, type: 'user', body: 'b' }, 'user')
     }
-    // 预算收紧到只容 ~10 行:pg-lesson(相关)必须活,ui-color(不相关)可被挤出
+    // 预算收紧到只容 ~10 行；选择结果只由 pinned/原序决定，与提问词无关
     const tight = { ...config, maxBytes: 1400 } as Config
     const detail = renderMemoryIndexDetail(store, tight, '/w', 'PostgreSQL 连接池 部署')
-    expect(detail.injected).toContain('pg-lesson')
+    const plain = renderMemoryIndexDetail(store, tight, '/w')
+    expect(detail.text).toBe(plain.text) // 查询词不再影响截断/注入内容
     expect(detail.injected.length).toBeLessThan(22) // 确实发生截断
     expect(detail.injected.length + detail.truncated.length).toBe(22) // 名单守恒
     // KV-safe:同 query 两次渲染字节一致

@@ -237,15 +237,6 @@ function nameCoverage(goldName, producedName) {
 	for (const w of g) if (p.some((x) => wordHit(w, x))) hit += 1;
 	return hit / g.length;
 }
-/** 描述词覆盖率:gold 侧要点词被 produced 包含的比例(有向)。 */
-function descriptionCoverage(goldDescription, producedDescription) {
-	const g = words(goldDescription);
-	if (g.size === 0) return 0;
-	const p = words(producedDescription);
-	let hit = 0;
-	for (const w of g) if (p.has(w)) hit += 1;
-	return hit / g.size;
-}
 /** 描述相似度(Jaccard,双向;与旧 descriptionSimilarity 同算法,单一实现点)。 */
 function descriptionSimilarity(a, b) {
 	const wa = words(a);
@@ -1594,28 +1585,14 @@ function renderMemoryIndexDetail(store, config, cwd, query) {
 	let keptSet;
 	if (Buffer.byteLength(index, "utf8") <= budget) text = index;
 	else {
-		const hasQuery = query !== void 0 && query.trim().length > 0;
-		const keywordsByName = /* @__PURE__ */ new Map();
-		if (hasQuery) {
-			for (const record of store.listAllSync(cwd, config.enableUserScope)) if (record.keywords?.length) keywordsByName.set(`${record.scope}:${record.name}`, record.keywords.join(" "));
-		}
 		const twoLayer = sections.length === 2;
 		const userPool = twoLayer ? rawLines.filter((row) => row.scope === "user") : [];
 		const projectPool = twoLayer ? rawLines.filter((row) => row.scope === "project") : rawLines;
-		const scoreOf = ({ text: line, name, scope }) => {
-			if (name === void 0) return 2;
-			if (line.includes(" 📌")) return 2;
-			const titlePart = line.replace(/^- \[|\].*$/, "") || name;
-			const descPart = line.replace(/^- \[.*\]\([^)]*\.md\)\s*—?\s*/, "");
-			const kwPart = keywordsByName.get(`${scope}:${name}`) ?? "";
-			return descriptionCoverage(query ?? "", `${titlePart} ${descPart} ${kwPart}`);
-		};
 		const reorder = (pool) => {
-			if (!hasQuery) return pool;
 			const scored = pool.map((line, i) => ({
 				line,
 				i,
-				score: scoreOf(line)
+				score: line.name === void 0 || line.text.includes(" 📌") ? 2 : 0
 			}));
 			scored.sort((a, b) => b.score - a.score || a.i - b.i);
 			return scored.map((entry) => entry.line);

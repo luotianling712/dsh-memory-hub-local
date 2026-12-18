@@ -121,3 +121,9 @@
 - **实现**：`packages/vault/lib/vault-host.js` 的 `createVault` 新增 core 数据集 `{ id:'skills', kind:'dir', root: join(dshHome,'skills') }`（`dshHome` 非空时恒存在，空目录无文件），`coveredTop` 加 `skills` 避免 full=true 时 `home-extra` 重复；`skillsDir` 加入 `status()` 与返回对象，`applyVault` 对 skills 递归 `watch`（变化触发 change 快照）；自动恢复在 skills 目录缺失/为空时随 core 恢复、已有不覆盖；手动恢复 core 默认范围含 skills，`scope='all'` 语义不变。
 - **测试**：`test/vault.test.js` 新增 v2.3.0 用例；自动恢复、full=true 全覆盖、默认 core 用例补 skills 断言。自有 **122/122**（原 121）；vendor 298/298；`check-vendor-patches` 全过。
 - **版本**：根 `package.json` 与 9 个子包 `2.2.1→2.3.0`（子包对 core 依赖同步）；git tag `v2.3.0`；10 个 `*-2.3.0.tgz` 输出到 `projects/dsh-upgrade-0.3.0/packages/`。
+
+## v2.4.0 注入确定性与热升级自检
+
+- **注入**：`vendor/dsh-auto-memory/src/prompt.ts` 超预算分支删掉 query 相关性重排（原 `descriptionCoverage` 打分 + keywords 映射），改为确定性顺序：header/小节行 + pinned 行（`📌`）score=2 先装填，其余 score=0 保持原始索引行序；project/user 两层 60% 保底配额与回流逻辑保留，末尾 `…(index truncated at N bytes — call memory_list to see all)` 保留。构建：`vendor/dsh-auto-memory` 下 `npm run build`（tsdown），将生成的 `lib/index.js` 中 `./hub-settings.js`→`dsh-memory-hub-core/hub-settings`、`./recall-usage.js`→`dsh-memory-hub-core/recall-usage` 后写入 `packages/auto-memory/lib/auto-memory-host.js`。`tests/v13.spec.ts`、`evals/regression/index-budget.spec.ts` 的旧 query 保留断言改为「query 不改变注入文本/存活集合」；`descriptionCoverage` 函数本体仍在 matching.ts（其它测试覆盖），不再用于注入裁剪。
+- **status**：`index.js` 在 `/api/memory-hub/status` 返回 `installedVersion`（实时 `readOwnVersion(import.meta.url)`）、`restartRequired`（与运行中 `pluginVersion` 不等）和 `reloadHint`；解决「磁盘已新版但进程仍旧版」的不可见问题。
+- **测试**：自有 122/122；vendor 298/298；`check-vendor-patches` 全过。版本 2.3.0→2.4.0（root + 9 子包，依赖同步）；tag `v2.4.0`；10 个 `*-2.4.0.tgz`。

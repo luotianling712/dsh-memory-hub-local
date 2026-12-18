@@ -268,6 +268,10 @@ export async function apply(ctx, config = {}) {
         const sourceCounts = { override: 0, profile: 0, default: 0 }
         for (const source of Object.values(sources)) sourceCounts[source] = (sourceCounts[source] ?? 0) + 1
         const migrations = readHubSettingsMigrations(join(runtime.memoryRootDir, HUB_SETTINGS_FILENAME)).migrations ?? {}
+        // 2.4.0: 热升级自检——磁盘已装的版本 vs 当前进程里实际运行的旧模块版本。
+        // install_bundle applied 只代表磁盘更新，旧模块可能仍在服务；有差异时明确告知需要重挂。
+        const installedVersion = readOwnVersion(import.meta.url)
+        const restartRequired = installedVersion !== '' && installedVersion !== pluginVersion
         const modules = {}
         const labels = {
           autoMemory: 'auto-memory', notes: 'notes', recallCheck: 'recall-check', autoHandoff: 'auto-handoff',
@@ -281,6 +285,9 @@ export async function apply(ctx, config = {}) {
           ok: true,
           plugin: name,
           version: pluginVersion,
+          installedVersion: installedVersion || pluginVersion,
+          restartRequired,
+          ...(restartRequired ? { reloadHint: 'installed package differs from the running module; set_plugin enabled=false→true for include:memory-hub (or restart DSH) to load it' } : {}),
           moduleLoading: 'dynamic-per-enabled',
           memoryRootDir: runtime.memoryRootDir,
           notesRootDir: runtime.notesRootDir,

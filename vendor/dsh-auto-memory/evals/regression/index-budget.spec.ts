@@ -28,7 +28,7 @@ afterEach(async () => {
 })
 
 describe('index-budget', () => {
-  it('16 KiB 双作用域压力曲线，以及同预算下查询词对相关条目的保留作用', async () => {
+  it('16 KiB 双作用域压力曲线；v2.4.0 起 query 不再改变保留集合（确定性）', async () => {
     const rows = []
     expect(config.maxBytes).toBe(DEFAULT_MAX_BYTES)
     for (const n of [20, 100, 200, 400]) {
@@ -48,14 +48,13 @@ describe('index-budget', () => {
         expect(detail.items).toHaveLength(n)
         if (detail.truncated.length > 0) expect(detail.text).toContain('index truncated')
       }
-      expect(retained(guided)).toBe(5)
-      if (n === 400) {
-        expect(baseline.truncated.length).toBeGreaterThan(0)
-        expect(retained(guided)).toBeGreaterThan(retained(baseline))
-      }
-      rows.push({ records: n, injectedBytes: guided.textBytes, kept: guided.injected.length,
-        projectKept: guided.items.filter(row => row.included && row.scope === 'project').length,
-        relevantWithoutQuery: retained(baseline), relevantWithQuery: retained(guided) })
+      // 同预算下查询词不再改变保留/丢弃：guided 与 baseline 逐字节一致
+      expect(guided.text).toBe(baseline.text)
+      expect(retained(guided)).toBe(retained(baseline))
+      if (n === 400) expect(baseline.truncated.length).toBeGreaterThan(0)
+      rows.push({ records: n, injectedBytes: baseline.textBytes, kept: baseline.injected.length,
+        projectKept: baseline.items.filter(row => row.included && row.scope === 'project').length,
+        relevantRetained: retained(baseline) })
     }
     console.table(rows)
   })

@@ -3,6 +3,15 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.4.0 — 2026-12-18
+
+**一般版本更新（注入确定性与热升级自检）**：
+
+- **注入预算超限不再按 query 丢弃记忆**：`vendor/dsh-auto-memory/src/prompt.ts`（重新 tsdown 构建并同步到 `packages/auto-memory/lib/auto-memory-host.js`）。此前索引超过 `maxBytes` 时按当前提问的 `descriptionCoverage` 重排并保留高分行，同一份索引会随提问不同而暴露不同规则、缺哪条只有末尾 truncated 提示。现在改为确定性：标题/小节行与 pinned(📌) 永远排最前，其余严格保持原索引行序（与 query 无关），仍保留 project 60% 两池保底配额与末尾 `index truncated at …` 提示。需要永远常驻的记忆用 pinned。相应更新 `tests/v13.spec.ts`、`evals/regression/index-budget.spec.ts`。
+- **`GET /api/memory-hub/status` 增加热升级自检**：新增 `installedVersion`（按当前磁盘上 package.json 实时读）、`restartRequired: installedVersion !== version`；不一致时附带 `reloadHint`（提示用 `set_plugin include:memory-hub` enabled=false→true 或重启 DSH 重挂）。背景：v2.3.0 实测 `install_bundle` 返回 applied 且磁盘已是新版，旧模块仍在服务、status 仍报旧版；此后 status 能直接看出需要重挂。
+- **测试**：自有 122/122；vendor 298/298（v13 与 index-budget 两个用例按新确定性语义更新，数量不变）；`check-vendor-patches` 全过。
+- **版本/文档**：root 与 9 个子包 2.3.0→2.4.0；README/docs/PACKAGES 同步；git tag `v2.4.0`；发布物 `projects/dsh-upgrade-0.3.0/packages/dsh-memory-hub-*-2.4.0.tgz`。
+
 ## 2.3.0 — 2026-12-18
 
 **一般版本更新（备份覆盖扩展）**：用户自建 skill 层（`$DSH_HOME/skills`）纳入数据保险库 core。默认 `backup.full=false` 的快照现在同时包含 memory / notes / instructions / **skills**；`full=true` 时 skills 仍只归 `skills` 数据集，不再重复进 `home-extra`。此前 skill 只在 `full=true` 的 `home-extra` 里被顺带备份，默认配置下不在保险库中。
