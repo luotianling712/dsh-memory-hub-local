@@ -1,0 +1,12 @@
+node_modules/
+lib/
+dist/
+.npm-cache/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+.npmrc
+.internal-docs/
+.ref-ui.png
+measure.mjs
+evals/datasets/longmemeval/

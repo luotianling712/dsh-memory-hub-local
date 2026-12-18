@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { apply } from '../index.js'
 import autoMemory from '../lib/auto-memory-host.js'
 import { AUTO_MEMORY_SETTING_KEYS, HUB_SETTING_FIELDS, createHubSettings } from '../lib/hub-settings.js'
+import { readRecallUsage, summarizeRecallUsage } from '../lib/recall-usage.js'
 
 function fakeCtx(services = {}) {
   const tools = []
@@ -342,6 +343,20 @@ test('v0.5.0：默认只在压缩时自动自检——turn/end 默认不跑不�
     emit('turn/end')
     const second = await waitFor(() => injected.length > before && injected.find((item) => String(item?.content?.[0]?.text ?? '').includes('quuxifyGizmo')))
     assert.ok(second, '打开 recallOnTurnEnd 后每轮结束应自动自检并提醒新候选')
+
+    // v0.6.0 采纳率埋点：两次提醒各记一条 reminder；随后的 memory_write 记 write，覆盖 quuxifyGizmo
+    const usageFile = join(h.dshHome, 'storages', 'dsh-recall-check', 'usage.jsonl')
+    const usage = readRecallUsage(usageFile)
+    assert.equal(usage.filter((e) => e.type === 'reminder').length, 2)
+    assert.equal(usage.filter((e) => e.type === 'write').length, 0)
+    const writeTool = h.tools.find((t) => t.name === 'memory_write')
+    await writeTool.execute({ name: 'usage-probe-memory', description: 'usage probe', type: 'project', body: '记录 quuxifyGizmo(99) 的用法。' }, { agent: { session } })
+    const afterWrite = readRecallUsage(usageFile)
+    assert.equal(afterWrite.filter((e) => e.type === 'write').length, 1)
+    const summary = summarizeRecallUsage(afterWrite)
+    assert.equal(summary.offered, 2)
+    assert.equal(summary.adopted, 1)
+    assert.equal(summary.adoptionRate, 0.5)
   } finally {
     h.restore()
   }

@@ -3,6 +3,16 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 1.0.0 — 2026-12-18
+
+**重大版本更新（按 n.n.n 规则：第一位 0→1，低位归零）**：插件改为从 vendored 上游源码树用真 bundler（tsdown / rolldown）构建 host 与 client，不再依赖对旧 bundle 的自切分。
+
+- **上游源码树 vendored**：`vendor/dsh-auto-memory`（AskTheWay/dsh-auto-memory 1.13.0 的 TS/TSX 源码，克隆 commit `57ac233`）、`vendor/dsh-note`（SivanCola/dsh-note 0.2.0 原始 JS，commit `b147a1e`）；许可证 MIT 保留。自有补丁直接落在源码里：auto-memory host 的 hub-settings 接入、快照历史、`memory_read` snapshots、中文文案、`recordRecallWrite` 埋点；auto-memory client 的 renderHubPrefs / memoryFace / tabs / 旧术语清理；dsh-note client 的 12 处统一外壳改动。详见 `vendor/UPSTREAM.md` 与 `PATCHES.md`。
+- **真 bundler 重建**：`node tools/build-client.mjs` 先执行 `vendor/dsh-auto-memory` 的 `npm run build`（tsdown 0.22.14 / rolldown 1.2.19）产出 `lib/index.js`（252,869 B）与 `lib/client.js`（215,054 B）；再从两份上游 client 的工厂体 + `tools/client-hub-tail.js` 组装根 `client.js`（519,035 B；旧自切分产物 527,357 B）。`lib/auto-memory-host.js` 是 vendor `lib/index.js` 的构建产物副本（254,066 B → 252,869 B，不再含人工补丁 NUL 注释）。构建幂等；`tools/check-vendor-patches.mjs` 现在同时检查 vendor 源码与构建产物锚点。
+- **recall 采纳率埋点**：新增 `lib/recall-usage.js`（`$DSH_HOME/storages/dsh-recall-check/usage.jsonl`；记录 reminder 的 8 个注入 token 与后续 `memory_write`/`note_write` 文本；24 小时窗口内 `isCovered` 命中即算采纳）；`recall-check-host.js` / `auto-memory-host.js` / `note-host.js` 接入，写失败不影响业务；新增 `tools/session-recall-usage.mjs [--json] [--hours N]` 汇总；新增 5 条测试 + runtime-settings 集成断言。
+- **验证补全**：Worker 自动快照在线观测（写入/删除临时笔记各触发一份 `change` 快照，pluginVersion=0.5.0、complete=true、约 3 秒内出现、lastError=null；临时文件已删）；无头 Chrome UI 点验（记忆中枢 → 设置显示 2 个新 recall 标签；恢复按钮首次点击变为二次确认文案、未点第二次；截图存 `logs/upgrade-fix-20261217/ui-0.6.0/`）；注入层评估（60 条审计，最近 8016/16384 B，60 条全部 `truncated` 为空 → 暂不改为索引式注入，阈值判据见 `logs/arch-review-20261218/injection-evaluation-20261218.md`）。auto-handoff 9 份历史归档 → 保留。
+- **测试**：自有 `node --test "test/*.test.js"` **107/107**；含 vendor 上游测试的 `node --test` **149/149**。
+
 ## 0.5.0 — 2026-12-18
 
 **版本号规则调整（自本版生效）**：`n.n.n`＝主版本.次版本.修订号——第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改值、文案、小修复）。本版含行为改进，按新规为「一般版本更新」：0.4.7 → 0.5.0。完整定义见随包发布的 `VERSIONING.md`；更早的标签不追溯改写。

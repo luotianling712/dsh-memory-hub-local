@@ -1,0 +1,12 @@
+# Note vaults are personal data, not source.
+notes/
+
+# Reference screenshots and scratch material.
+.refs/
+
+# Playwright MCP scratch snapshots.
+.playwright-mcp/
+
+node_modules/
+.DS_Store
+*.log

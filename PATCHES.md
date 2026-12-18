@@ -4,6 +4,8 @@
 每次升级上游后，先运行 `node tools/check-vendor-patches.mjs`，再按本清单重新应用补丁
 （脚本只检查关键锚点存在，不会自动重放）。
 
+> **v1.0.0 起**：上游源码树在 `vendor/`（`dsh-auto-memory` 1.13.0 的 TS/TSX 源码、`dsh-note` 0.2.0 原始 JS），**下方补丁直接落在 vendor 源文件里**；根 `lib/auto-memory-host.js` 与 `client.js` 由 `node tools/build-client.mjs`（tsdown 真构建 + 组装）生成，不再自切分旧 bundle。以下 v0.3.x–v0.5.0 的条目保留为历史说明；v1.0.0 的源码级位置见 `vendor/UPSTREAM.md` 与本文件末尾「v1.0.0 源码化」节。
+
 ## lib/auto-memory-host.js（上游 rolldown 打包产物，文件含一个 NUL 字节）
 
 1. `memoryLimits()`：从 hub-settings 按次读取正文/描述/标题/关键词上限与快照份数。
@@ -79,3 +81,11 @@ v0.5.0 补充：`lib/extract.js` 是候选判定唯一实现（插件 `recall-ch
 `tools/session-recall-check-cli.js` 都 import 它；工作区 `tools/session-recall-check.js` 只是转发到 CLI 的薄包装）；
 `index.js` 的 Config 新增 `modules.*`（默认全 true，设为 false 的模块不注册工具/路由/监听，重载插件后生效）；
 `lib/hub-settings.js` 新增 `recallOnTurnEnd`（默认 false）。`VERSIONING.md` 定义 n.n.n 版本规则（自 v0.5.0 起）。
+
+## v1.0.0 源码化（补丁现在落在哪里）
+
+- host（`vendor/dsh-auto-memory/src/`）：`store.ts`（hub-settings 桥 requireHubSettings/memoryLimits/memorySettingsOverrides、快照历史 archiveMemorySnapshot/pruneOrphanSnapshots、legacy/generic origin、中文报错）、`tools.ts`（7 个 memory_* 工具中文化、memory_write 校验、recallFields、memory_read snapshots、recordRecallWrite 钩子）、`memory-api.ts`（config.get/config.set 走 hub-settings，sources 非覆盖='default'）、`index.ts`（attachHubSettings）、`import-claude.ts`、`import-generic.ts`、`cross-project.ts`、`worktree-references.ts`、`session-memory.ts`、`types.ts`；新增类型桩 `hub-settings.ts`、`recall-usage.ts`（external，不打包），`settings.ts` 已删除。
+- client（`vendor/dsh-auto-memory/src/client/`）：`MemoryPage.tsx`（renderHubPrefs）、`index.ts`（memoryFace、tabs 恢复 settings/settingsTitle）、`locales.ts`（中文/英文术语清理）、`panel-model.tsx`、`panel-style.ts`、`ClaudeImport.tsx`、`budget.ts`。
+- dsh-note（`vendor/dsh-note/client.js`）：12 处统一外壳改动（page.settings、showSettings、liveBridge、openNote/openMemoryHubPanel 守卫、apply(ctx,{unified})）；`index.js` 未改。
+- 构建：`node tools/build-client.mjs`（先 `npm run build` in vendor/dsh-auto-memory；`SKIP_VENDOR_BUILD=1` 可跳过）；产物同步 `lib/auto-memory-host.js`，写 `client.js`。
+- 并入 1.0.0 的 recall 采纳率埋点（开发时版本号 0.6.0 未发布）：`lib/recall-usage.js` + `tools/session-recall-usage.mjs` + host/note/recall-check 三处钩子。

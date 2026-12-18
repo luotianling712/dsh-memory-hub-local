@@ -1,10 +1,10 @@
 /**
  * dsh-memory-hub-local — 记忆、笔记、自检与自动交接的统一 Client 半。
  *
- * 本文件不是手写 UI：它把 dsh-auto-memory 与 @sivancola/dsh-note 两份前端
- * bundle 包进同一个 __ModuleLoader__.load 里，再由统一外壳合并成单个
- * 「记忆中枢」侧栏入口与单个面板。两个 mount 函数各自持有完整作用域，
- * 互不污染；统一外壳只负责导航、交接设置与第三方致谢。
+ * 本文件由 tools/build-client.mjs 从 vendor/ 下的上游源码重建：
+ *   vendor/dsh-auto-memory（tsdown 从 TS/TSX 构建出的 client 工厂）
+ *   vendor/dsh-note（上游原始 JS）
+ * 外壳在 tools/client-hub-tail.js；不要手改生成物。
  */
 window.__ModuleLoader__.load({
   id: 'dsh-memory-hub-local',
@@ -286,7 +286,12 @@ window.__ModuleLoader__.load({
 					return;
 				}
 				const selected = Object.fromEntries(result.projects.flatMap((project) => project.files.map((file) => [fileKey(project.slug, file.file), true])));
-				setState({ phase: "select", projects: result.projects, selected, allToUser: false });
+				setState({
+					phase: "select",
+					projects: result.projects,
+					selected,
+					allToUser: false
+				});
 			};
 			(0, react.useEffect)(() => {
 				configGet?.().then((cfg) => {
@@ -323,8 +328,7 @@ window.__ModuleLoader__.load({
 				if (!configSet) return;
 				setSavingSources(true);
 				try {
-					const list = sourcesText.split("\n").map((s) => s.trim()).filter((s) => s.length > 0);
-					const response = await configSet({ importSources: list });
+					const response = await configSet({ importSources: sourcesText.split("\n").map((s) => s.trim()).filter((s) => s.length > 0) });
 					if (!response.ok) throw new Error(String(response.status));
 					setState({ phase: "loading" });
 					await runScan();
@@ -2655,241 +2659,6 @@ window.__ModuleLoader__.load({
 						children: confirmed === proposal.id ? t("dreamApplied") : t(proposal.kind === "merge" ? "dreamMerge" : proposal.kind === "promote" ? "dreamPromote" : "dreamRetire")
 					})] }, proposal.id))
 				})]
-			});
-		}
-		// src/budget.ts
-		/** 每轮自动带入记忆的整段大小上限（新配置），包括索引、写入指导和上下文外壳。 */
-		const DEFAULT_MAX_BYTES = 16384;
-		// src/client/MemorySettings.tsx
-		const fields = {
-			maxBytes: {
-				label: "setMaxBytes",
-				hint: "setMaxBytesHint",
-				min: 1024,
-				max: 65536,
-				step: 512
-			},
-			staleAfterDays: {
-				label: "setStaleDays",
-				hint: "setStaleDaysHint",
-				min: 0,
-				max: 3650,
-				step: 1
-			},
-			minImportance: {
-				label: "setMinImportance",
-				hint: "setMinImportanceHint",
-				min: 0,
-				max: 10,
-				step: 1
-			},
-			autoSummarizeMaxMemories: {
-				label: "setAutoSummarizeMax",
-				hint: "settingsMaxHint",
-				min: 1,
-				max: 20,
-				step: 1
-			}
-		};
-		const presets = [
-			{
-				label: "presetFocus",
-				maxBytes: 4096,
-				minImportance: 4
-			},
-			{
-				label: "presetBalanced",
-				maxBytes: DEFAULT_MAX_BYTES,
-				minImportance: 4
-			},
-			{
-				label: "presetCompanion",
-				maxBytes: 32768,
-				minImportance: 1
-			}
-		];
-		function MemorySettings({ t, settings, busy, configSet, act }) {
-			const [draft, setDraft] = (0, react.useState)({});
-			const [saved, setSaved] = (0, react.useState)(false);
-			const value = (key) => draft[key] ?? settings.effective[key];
-			const dirty = Object.fromEntries(Object.entries(draft).filter(([key, next]) => next !== settings.effective[key]));
-			const hasChanges = Object.keys(dirty).length > 0;
-			const update = (change) => {
-				setSaved(false);
-				setDraft((previous) => ({
-					...previous,
-					...change
-				}));
-			};
-			const reset = (key) => {
-				setSaved(false);
-				act(() => configSet({ [key]: null }), t("setSaveFailed")).then((success) => {
-					if (!success) return;
-					setDraft((previous) => Object.fromEntries(Object.entries(previous).filter(([field]) => field !== key)));
-					setSaved(true);
-				});
-			};
-			const source = (key, name) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: "dam-setting-source",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(settings.sources[key] === "override" ? "overrideValue" : "defaultProfile") }), settings.sources[key] === "override" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-					type: "button",
-					className: "dam-text-action",
-					disabled: busy,
-					onClick: () => {
-						reset(key);
-					},
-					children: t("resetSetting", { name })
-				})]
-			});
-			const numeric = (key) => {
-				if (settings.effective[key] === void 0) return null;
-				const field = fields[key];
-				const current = Number(value(key));
-				const output = key === "maxBytes" ? formatBytes(current) : key === "staleAfterDays" ? current === 0 ? t("settingOff") : t("settingDays", { n: current }) : key === "minImportance" && current === 0 ? t("settingOff") : current;
-				return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-					className: "dam-setting-row",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "dam-setting-copy",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-							htmlFor: `dam-setting-${key}`,
-							children: t(field.label)
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-							id: `dam-setting-note-${key}`,
-							className: "dam-note",
-							children: t(field.hint)
-						})]
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "dam-setting-field",
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-							className: "dam-range",
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-								type: "range",
-								id: `dam-setting-${key}`,
-								name: key,
-								"aria-describedby": `dam-setting-note-${key}`,
-								min: field.min,
-								max: field.max,
-								step: field.step,
-								value: current,
-								disabled: busy,
-								onChange: (event) => {
-									update({ [key]: Number(event.target.value) });
-								}
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("output", {
-								htmlFor: `dam-setting-${key}`,
-								children: output
-							})]
-						}), source(key, t(field.label))]
-					})]
-				});
-			};
-			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
-				className: "dam-settings-form",
-				onSubmit: (event) => {
-					event.preventDefault();
-					if (!hasChanges || busy) return;
-					setSaved(false);
-					act(() => configSet(dirty), t("setSaveFailed")).then((success) => {
-						if (success) {
-							setDraft({});
-							setSaved(true);
-						}
-					});
-				},
-				children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-						className: "dam-surface",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("header", {
-								className: "dam-section-head",
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", { children: t("settingsBudget") })
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-								className: "dam-preset-group",
-								role: "group",
-								"aria-label": t("presetLabel"),
-								children: presets.map((preset) => {
-									const selected = value("maxBytes") === preset.maxBytes && value("minImportance") === preset.minImportance;
-									return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-										type: "button",
-										className: "dam-preset",
-										"aria-pressed": selected,
-										disabled: busy,
-										onClick: () => {
-											update({
-												maxBytes: preset.maxBytes,
-												minImportance: preset.minImportance
-											});
-										},
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(preset.label) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: formatBytes(preset.maxBytes) })]
-									}, preset.label);
-								})
-							}),
-							numeric("maxBytes"),
-							numeric("staleAfterDays")
-						]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-						className: "dam-surface",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("header", {
-								className: "dam-section-head",
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", { children: t("settingsConsolidation") })
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: "dam-setting-row",
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "dam-setting-copy",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
-										htmlFor: "dam-setting-autoSummarize",
-										children: t("setAutoSummarize")
-									}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-										className: "dam-note",
-										id: "dam-auto-hint",
-										children: t("settingsAutoHint")
-									})]
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-									className: "dam-setting-field",
-									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-										id: "dam-setting-autoSummarize",
-										name: "autoSummarize",
-										className: "dam-check",
-										type: "checkbox",
-										role: "switch",
-										checked: value("autoSummarize") === true,
-										disabled: busy,
-										"aria-describedby": "dam-auto-hint",
-										onChange: (event) => {
-											update({ autoSummarize: event.target.checked });
-										}
-									}), source("autoSummarize", t("setAutoSummarize"))]
-								})]
-							}),
-							numeric("minImportance"),
-							numeric("autoSummarizeMaxMemories")
-						]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: "dam-settings-actions",
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-								type: "submit",
-								className: "dam-btn dam-btn-primary",
-								disabled: busy || !hasChanges,
-								children: t("setSave")
-							}),
-							hasChanges && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dam-note dam-settings-draft",
-								children: t("settingsDraft")
-							}),
-							saved && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								className: "dam-note",
-								role: "status",
-								children: t("setSaved")
-							})
-						]
-					})
-				]
 			});
 		}
 		// src/client/WorktreeReference.tsx
@@ -5255,9 +5024,9 @@ window.__ModuleLoader__.load({
 			};
 		}
 		/**
-		 * 注册侧栏入口与记忆管理面板。
-		 * unified 模式只注册词典与样式，界面由外层「记忆中枢」统一外壳承载。
-		 */
+		* 注册侧栏入口与记忆管理面板。
+		* unified 模式只注册词典与样式，界面由外层「记忆中枢」统一外壳承载。
+		*/
 		function apply(ctx, options = {}) {
 			ctx.effect(() => ctx.locale.register(NS, {
 				zh,
@@ -5281,12 +5050,12 @@ window.__ModuleLoader__.load({
 			}, MemoryPanelIcon));
 		}
 		exports.MemoryPage = MemoryPage;
-		exports.memoryFace = memoryFace;
 		exports.NS = NS;
 		exports.PANEL_CSS = PANEL_CSS;
 		exports.PANEL_ID = PANEL_ID;
 		exports.apply = apply;
 		exports.inject = inject;
+		exports.memoryFace = memoryFace;
       return module.exports
     }
 
@@ -9253,6 +9022,7 @@ window.__ModuleLoader__.load({
         ICONS.note(size),
       )
     }
+
       return { inject: ['slots', 'locale', 'sessions', 'uiSession', 'layout', 'uiWorkspace', 'uiConversation', 'conversation'], apply, NotesPage, SettingsPanel, getBridge: () => liveBridge }
     }
 

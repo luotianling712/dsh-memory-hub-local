@@ -32,8 +32,10 @@
 
 各模块各有独立文件作用域（`lib/auto-memory-host.js`、`lib/note-host.js`、`lib/recall-check-host.js`、
 `lib/auto-handoff-host.js`），入口 `index.js` 只做依赖合并、配置汇总与各份 `apply` 的挂载。
-前端 `client.js` 由 `tools/build-client.mjs` 从现有 bundle 切回两份 mount 函数体，再接上
-`tools/client-hub-tail.js` 的统一外壳生成。
+上游源码树 vendored 在 `vendor/`：`vendor/dsh-auto-memory` 是上游 1.13.0 的 TS/TSX 源码（含本仓库补丁），
+`vendor/dsh-note` 是上游 0.2.0 原始 JS。`node tools/build-client.mjs` 先用 tsdown（rolldown）从 TS 源码
+构建 host 与 client，再把两份上游 client 工厂体接上 `tools/client-hub-tail.js` 生成根 `client.js`；
+`lib/auto-memory-host.js` 是 vendor 构建产物 `lib/index.js` 的副本。不再自切分旧 bundle，详见 `vendor/UPSTREAM.md`。
 
 ## 明确的第三方致谢
 
@@ -95,6 +97,7 @@ handoff:
   路由侧 cwd 比较统一规范化（`resolve` + 去尾斜杠；Windows 大小写不敏感），容忍尾斜杠与盘符大小写差异。
 - **压缩时点自检**：`compaction/summary` 事件**不再**写 `compaction-*` 记忆（摘要与会话日志里的原文重复，而 `session_history_*` 能直接检索原文）。压缩发生时改由自检模块跑一次全量扫描：`recall_check` 的 `selfCheck` 读 `session.snapshotEvents()`（含被压缩掉的原文），发现未记录的强断言就注入一条「压缩后这些原文不会再回到上下文，请优先补记」的提醒。会话记忆模式为 `off` 时跳过自动自检。该自动自检由 `recallEnabled` 总开关控制（默认开）。
 - **记忆记录的实际触发路径（v0.5.0 起）**：默认只在上下文压缩时自动自检，加上工作区收尾硬规则（`tools\session-recall-check.js`）与随时可用的手动 `recall_check` 工具；每轮 `turn/end` 自动自检默认关（设置页「每轮回答结束后也自动检查」`recallOnTurnEnd` 可显式打开，默认 `false`）。收尾 CLI 与插件共用 `lib/extract.js` 的唯一一份候选判定（不再各带一套）。真正的写入始终是 `memory_write` / `note_write`；上游 `dsh-auto-memory` 的 LLM 自动整理（`autoSummarize`，内置默认 true）历史上 44 次全部 aborted，不作为可靠记录来源。
+- **采纳率埋点（v1.0.0）**：每次真正注入的提醒把模型看到的 token（最多 8 个）写到 `$DSH_HOME/storages/dsh-recall-check/usage.jsonl`；之后的 `memory_write` / `note_write` 成功时追加写入文本。`node tools/session-recall-usage.mjs [--json] [--hours 24]` 汇总：提醒后 24 小时窗口内被写入覆盖的 token 数 / 注入 token 数即采纳率（用与判定相同的 `isCovered` 口径）。尚无注入提醒时不产生该文件。
 - **指令记忆**：统一面板「设置」里的「会话指令记忆（AGENTS.md）」读写 `dsh-agent-instructions` 会加载的候选文件：`~/.dsh/AGENTS.md`、`~/.agents/AGENTS.md`，以及项目根到目标工作目录每一层的 `AGENTS.md` / `CLAUDE.md` 与 `.local.md` 叠加层。项目根按加载器语义：向上找 `.git`，找不到就把目标目录自身当根（不再走到盘符根）。写入是原子替换，白名单限定这些候选路径。
   - **预算与去重（与加载器一致）**：每条链（用户全局 = `~/.dsh` + `~/.agents` 同组；项目链按目录分组）上限 65536 字节，单文件超过 1 MiB 加载器会直接跳过（标记 `tooLarge`，编辑器禁止修改）；同组 trim 后 SHA-1 相同的文件只保留最早一个（标记 `dedupWith`），预算按去重后合计。界面显示全局链 / 项目链已用字节与预算。
   - **乐观锁**：保存时带 `expectedMtimeMs`（文件存在时的 mtime，或新建时的 `null`），磁盘被外部改过返回 409，界面提供「重新加载 / 覆盖保存」；同进程内按路径串行写，临时文件清理、Windows `EPERM` 重试、写后 stat 校验。
@@ -172,17 +175,23 @@ handoff:
 笔记相关集成会打开统一的 `memory-hub` 面板并定位到「笔记」标签）。
 旧行的 `config` 若留在 profile patch 里，会因找不到匹配 id 被跳过并给出警告，迁移时删掉即可。
 
-## 测试
+## 构建与测试
 
 ```sh
-node --test
+cd vendor/dsh-auto-memory && npm ci    # 仅首次/升级上游后；node_modules 与 lib 不入库
+cd ../.. && node tools/build-client.mjs # tsdown 从 vendor TS/TSX 源码构建 host+client → 组装 client.js 并同步 lib/auto-memory-host.js
+node tools/check-vendor-patches.mjs     # 校验 vendor 源与构建产物的补丁锚点
+node --test "test/*.test.js"            # 本包自有 107 条测试
+node --test                             # 另含 vendor 上游测试，共 149 条
 ```
 
-`node --test` 会自动发现 `test/` 下的测试文件（node 22 上直接传 `test/` 目录会报 Cannot find module）。
+`vendor/dsh-auto-memory` 是上游 1.13.0 的 TS/TSX 源码（含本仓库补丁），`vendor/dsh-note` 是上游 0.2.0 原始 JS；构建链与补丁位置见 [`vendor/UPSTREAM.md`](./vendor/UPSTREAM.md)。
+
+历史 Node 22 细节：直接传 `test/` 目录会报 Cannot find module，所以用上面的 glob 或默认发现。
 
 ## 版本号规则
 
-版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
+版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是第一次按「重大」升级（上游源码树 + tsdown 真构建）。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
 
 ## 授权
 

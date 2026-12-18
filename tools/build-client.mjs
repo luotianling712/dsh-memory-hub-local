@@ -1,68 +1,83 @@
-// 重建 dsh-memory-hub-local 的 client.js。
+// 重建 dsh-memory-hub-local 的 client.js —— v0.6.0 起来自上游源码树 + 真 bundler（tsdown）。
 //
-// 上游两个包（dsh-auto-memory、@sivancola/dsh-note）已从 profile 移除，
-// 不再能按路径重新取到原始 bundle。因此构建改为“自切分”：从现有
-// client.js 里切回 mountAutoMemory / mountNotes 两份函数体，再接上
-// tools/client-hub-tail.js 的统一外壳，用当前包名重新拼装输出。
+// 来源：
+//   vendor/dsh-auto-memory  上游 AskTheWay/dsh-auto-memory 1.13.0 的 TS/TSX 源码（含本仓库补丁）；
+//                           `npm run build`（tsdown，rolldown）产出 vendor/dsh-auto-memory/lib/client.js
+//   vendor/dsh-note         上游 SivanCola/dsh-note 0.2.0 的原始 JS（client.js 本身就是源码，无构建步骤）
+//
+// 本脚本：先确保 vendor/dsh-auto-memory 已构建（设 SKIP_VENDOR_BUILD=1 可跳过），
+// 再分别取出两份上游 client 工厂的函数体，包进统一的 mountAutoMemory / mountNotes 作用域，
+// 接上 tools/client-hub-tail.js 的统一外壳，写出项目根的 client.js。
 //
 // 用法：
-//   node tools/build-client.mjs [源 client.js] [输出路径]
-// 默认源与输出都是项目根的 client.js（先全量读入再写回，不边读边写）。
-import { readFileSync, writeFileSync } from 'node:fs'
+//   node tools/build-client.mjs
+//   SKIP_VENDOR_BUILD=1 node tools/build-client.mjs   # 复用已构建的 vendor lib/client.js
+//
+// 前置（仅首次或升级上游后）：cd vendor/dsh-auto-memory && npm ci
+import { execSync } from 'node:child_process'
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
-const SRC = process.argv[2] || join(here, '..', 'client.js')
-const OUT = process.argv[3] || SRC
+const root = join(here, '..')
+const OUT = join(root, 'client.js')
+const AM_DIR = join(root, 'vendor', 'dsh-auto-memory')
+const AM_CLIENT = join(AM_DIR, 'lib', 'client.js')
+const NOTE_CLIENT = join(root, 'vendor', 'dsh-note', 'client.js')
 const tailFile = join(here, 'client-hub-tail.js')
+
+if (process.env.SKIP_VENDOR_BUILD !== '1') {
+  console.log('building vendor/dsh-auto-memory with tsdown...')
+  execSync('npm run build', { cwd: AM_DIR, stdio: 'inherit' })
+}
 
 const HEAD = `/**
  * dsh-memory-hub-local — 记忆、笔记、自检与自动交接的统一 Client 半。
  *
- * 本文件不是手写 UI：它把 dsh-auto-memory 与 @sivancola/dsh-note 两份前端
- * bundle 包进同一个 __ModuleLoader__.load 里，再由统一外壳合并成单个
- * 「记忆中枢」侧栏入口与单个面板。两个 mount 函数各自持有完整作用域，
- * 互不污染；统一外壳只负责导航、交接设置与第三方致谢。
+ * 本文件由 tools/build-client.mjs 从 vendor/ 下的上游源码重建：
+ *   vendor/dsh-auto-memory（tsdown 从 TS/TSX 构建出的 client 工厂）
+ *   vendor/dsh-note（上游原始 JS）
+ * 外壳在 tools/client-hub-tail.js；不要手改生成物。
  */
 window.__ModuleLoader__.load({
   id: 'dsh-memory-hub-local',
   factory(require) {
     function mountAutoMemory(require) {
 `
-
 const BETWEEN = `
       return module.exports
     }
 
     function mountNotes(require) {
 `
+const AM_START = 'factory: (require) => {\n'
+const AM_RETURN = '\n\t\treturn module.exports;\n\t}\n});'
+const NT_START = '  factory(require) {\n'
+const NT_RETURN = '\n    return { inject: ['
 
-const AM_START = '    function mountAutoMemory(require) {\n'
-const AM_END = '\n      return module.exports\n    }\n'
-const NT_START = '    function mountNotes(require) {\n'
-// 只用作截断标记：保留 mountNotes 的 return 行以前的所有正文，返回值由 tail 提供。
-const TAIL_RE = /\n      return \{ inject: \[[^\]]*\], apply[^\n]*\n    \}\n/
-
-const src = readFileSync(SRC, 'utf8').replace(/\r\n/g, '\n')
+const am = readFileSync(AM_CLIENT, 'utf8').replace(/\r\n/g, '\n')
+const note = readFileSync(NOTE_CLIENT, 'utf8').replace(/\r\n/g, '\n')
 const tail = readFileSync(tailFile, 'utf8').replace(/\r\n/g, '\n')
 if (!tail.endsWith('\n')) throw new Error('client-hub-tail.js 应以换行结尾')
 
-const amHead = src.indexOf(AM_START)
-if (amHead < 0) throw new Error('client.js 中找不到 mountAutoMemory 函数头: ' + SRC)
-const amEnd = src.indexOf(AM_END, amHead + AM_START.length)
-if (amEnd < 0) throw new Error('找不到 mountAutoMemory 的 return module.exports')
-const amBody = src.slice(amHead + AM_START.length, amEnd)
+const amAt = am.indexOf(AM_START)
+if (amAt < 0) throw new Error('vendor/dsh-auto-memory/lib/client.js 中找不到 factory 函数头（先 npm run build？）')
+const amFrom = amAt + AM_START.length
+const amTo = am.lastIndexOf(AM_RETURN)
+if (amTo < amFrom) throw new Error('vendor/dsh-auto-memory/lib/client.js 中找不到 return module.exports 结尾')
+const amBody = am.slice(amFrom, amTo)
 
-const ntStart = src.indexOf(NT_START, amEnd)
-if (ntStart < 0) throw new Error('找不到 mountNotes 函数头')
-const ntBodyStart = ntStart + NT_START.length
-const rest = src.slice(ntBodyStart)
-const tailMatch = TAIL_RE.exec(rest)
-if (!tailMatch) throw new Error('找不到 mountNotes 的 return { inject, apply } 行')
-const ntBody = rest.slice(0, tailMatch.index)
+const ntAt = note.indexOf(NT_START)
+if (ntAt < 0) throw new Error('vendor/dsh-note/client.js 中找不到 factory 函数头')
+const ntFrom = ntAt + NT_START.length
+const ntTo = note.lastIndexOf(NT_RETURN)
+if (ntTo < ntFrom) throw new Error('vendor/dsh-note/client.js 中找不到 return { inject: ... } 结尾')
+const ntBody = note.slice(ntFrom, ntTo)
 
-// TAIL_RE 的匹配从换行开始，ntBody 截断时把那个换行一起截掉了，这里补回。
 const out = HEAD + amBody + BETWEEN + ntBody + '\n' + tail
 writeFileSync(OUT, out, 'utf8')
-console.log('wrote', OUT, 'bytes:', Buffer.byteLength(out, 'utf8'))
+console.log('wrote', OUT, 'bytes:', Buffer.byteLength(out, 'utf8'), '| amBody:', amBody.length, 'ntBody:', ntBody.length)
+const hostOut = join(root, 'lib', 'auto-memory-host.js')
+copyFileSync(join(AM_DIR, 'lib', 'index.js'), hostOut)
+console.log('updated', hostOut)

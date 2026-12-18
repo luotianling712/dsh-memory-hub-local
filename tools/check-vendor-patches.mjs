@@ -50,8 +50,17 @@ const checks = [
   ]],
 ]
 
+// v1.0.0：上游源码树已 vendored，补丁的上游侧锚点直接检查 vendor 源（升级上游时先看这些）。
+const sourceChecks = [
+  ['vendor/dsh-auto-memory/src/store.ts', ['export function requireHubSettings()', 'memorySettingsOverrides', 'archiveMemorySnapshot', 'pruneOrphanSnapshots', 'AUTO_MEMORY_SETTING_KEYS']],
+  ['vendor/dsh-auto-memory/src/tools.ts', ['recordRecallWrite', '正文超过 ${limits.bodyChars} 字符', 'snapshots']],
+  ['vendor/dsh-auto-memory/src/memory-api.ts', ["sources[field] = Object.prototype.hasOwnProperty.call(overrides, field) ? 'override' : 'default'"]],
+  ['vendor/dsh-auto-memory/src/client/MemoryPage.tsx', ['renderHubPrefs']],
+  ['vendor/dsh-note/client.js', ['showSettings', "page.settings", 'SettingsPanel']],
+]
+
 let failed = 0
-for (const [file, needles] of checks) {
+for (const [file, needles] of [...checks, ...sourceChecks]) {
   let text
   try {
     text = readFileSync(join(root, file), 'utf8')
