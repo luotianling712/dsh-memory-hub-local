@@ -33,7 +33,7 @@ it('persists only the selected session, locks after the first turn, and restores
     modes.bindChild(grandchild)
     expect(modes.editable(child)).toBe(false)
     modes.markStarted(parent)
-    expect(() => modes.set(parent, 'default')).toThrow('locked')
+    expect(() => modes.set(parent, 'default')).toThrow('锁定')
 
     const resumed = new SessionMemoryModes(root, () => undefined)
     expect(resumed.mode(session('parent', cwd))).toBe('off')
@@ -97,11 +97,11 @@ it('uses the saved mode on the first actual prompt and tool admission, and rejec
       ['memory_delete_all', { confirm: true }],
     ] as const
     for (const [name, args] of actions) {
-      await expect(invoke(off, name, args)).rejects.toThrow('disabled')
-      await expect(invoke(workspace, name, { ...args, scope: 'user' })).rejects.toThrow('Only this workspace')
+      await expect(invoke(off, name, args)).rejects.toThrow('已关闭持久记忆')
+      await expect(invoke(workspace, name, { ...args, scope: 'user' })).rejects.toThrow('只能访问当前工作区')
     }
-    await expect(invoke(workspace, 'memory_read', { scope: 'cross_project', name: 'anything' })).rejects.toThrow('Only this workspace')
-    await expect(invoke(workspace, 'memory_search', { scope: 'cross_project', query: 'marker' })).rejects.toThrow('Only this workspace')
+    await expect(invoke(workspace, 'memory_read', { scope: 'cross_project', name: 'anything' })).rejects.toThrow('只能访问当前工作区')
+    await expect(invoke(workspace, 'memory_search', { scope: 'cross_project', query: 'marker' })).rejects.toThrow('只能访问当前工作区')
     const result = await invoke(workspace, 'memory_search', { query: 'marker' })
     expect(result).toMatchObject({ matches: [{ name: 'local-setting', scope: 'project' }] })
     expect(await store.read('private-setting', 'user')).not.toBeNull()

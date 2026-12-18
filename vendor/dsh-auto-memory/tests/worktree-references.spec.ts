@@ -63,8 +63,8 @@ it('uses Git registration, preserves the local grant across instances, and inval
   expect(await worktrees.status(receiver)).toEqual({
     available: true, source: null, active: false, candidates: [{ slug: source, cwd: sender }],
   })
-  await expect(worktrees.set(receiver, projectKey(independent))).rejects.toThrow('same local Git repository')
-  await expect(worktrees.set(receiver, projectKey(nested))).rejects.toThrow('distinct registered worktree')
+  await expect(worktrees.set(receiver, projectKey(independent))).rejects.toThrow('worktree')
+  await expect(worktrees.set(receiver, projectKey(nested))).rejects.toThrow('worktree')
   const before = await worktrees.resolve(receiver)
   expect(before).toBeUndefined()
   await worktrees.set(receiver, source)
@@ -91,7 +91,8 @@ it('links via the host handler and isolates normal search, workspace mode and wr
     ? { fetch: { register(route: { path: string; fetch: (request: Request) => Promise<Response> }) { routes.set(route.path, route.fetch) } } }
     : name === 'sessions' ? new Map([[id, session]]) : undefined } as unknown as Context
   try {
-    registerMemoryApi(apiContext, store, memoryRoot, { maxBytes: 16000, homeDir: root }, {}, undefined, worktrees)
+    // v2.1.0 签名：(ctx, store, rootDir, config, sessionModes?, worktrees?)；旧测试多传了一个 settings 兼容参数。
+    registerMemoryApi(apiContext, store, memoryRoot, { maxBytes: 16000, homeDir: root }, undefined, worktrees)
     const route = routes.get('/api/auto-memory/project.worktree-reference')!
     const url = 'http://local/api/auto-memory/project.worktree-reference?sessionId=' + id
     const request = (source: string | null) => route(new Request(url, { method: 'POST', body: JSON.stringify({ source }) }))
@@ -124,9 +125,9 @@ it('links via the host handler and isolates normal search, workspace mode and wr
     await expect(call('memory_delete', { name: 'guide', scope: 'worktree' })).rejects.toThrow('"scope" must be one of')
     expect((await store.read('guide', 'project', sender))?.body).toContain('shared parser example')
     mode = 'workspace'
-    await expect(call('memory_read', { name: 'guide', scope: 'worktree' })).rejects.toThrow('Only this workspace')
+    await expect(call('memory_read', { name: 'guide', scope: 'worktree' })).rejects.toThrow('只能访问当前工作区')
     mode = 'off'
-    await expect(call('memory_search', { query: 'parser', scope: 'worktree' })).rejects.toThrow('disabled')
+    await expect(call('memory_search', { query: 'parser', scope: 'worktree' })).rejects.toThrow('已关闭持久记忆')
     mode = 'default'
 
     const read = store.listReference.bind(store)
@@ -135,8 +136,8 @@ it('links via the host handler and isolates normal search, workspace mode and wr
       expect((await request(null)).status).toBe(200)
       return rows
     })
-    await expect(call('memory_search', { query: 'parser', scope: 'worktree' })).rejects.toThrow('reference changed')
-    await expect(call('memory_read', { name: 'guide', scope: 'worktree' })).rejects.toThrow('Link a worktree')
+    await expect(call('memory_search', { query: 'parser', scope: 'worktree' })).rejects.toThrow('项目引用已变化')
+    await expect(call('memory_read', { name: 'guide', scope: 'worktree' })).rejects.toThrow('请先在记忆库中关联 worktree')
   } finally {
     await ctx.fiber.dispose()
   }

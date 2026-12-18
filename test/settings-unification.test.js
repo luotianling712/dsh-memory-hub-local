@@ -141,7 +141,7 @@ test('v2.1.0 迁移：默认 autoSummarize 旧 true 不迁移（新默认 false�
 test('v2.1.0 设置 API：GET 返回 overrides/defaults/sources；POST 只写改动 key；单字段恢复不碰其他字段', async () => {
   const dirs = tempRoots('dsh-memory-hub-settings-diff-')
   const harness = fakeCtx()
-  apply(harness.ctx, {
+  await apply(harness.ctx, {
     memoryDir: dirs.memory,
     notes: { rootDir: dirs.notes },
     backup: { dir: join(dirs.root, 'vault'), userDataDir: join(dirs.root, 'userdata') },
@@ -208,7 +208,7 @@ test('v2.1.0 整包启动迁移：旧全量 hub-settings + handoff.json 自动�
   writeFileSync(join(dirs.memory, 'hub-settings.json'), originalHub)
   writeFileSync(join(dirs.memory, 'handoff.json'), originalHandoff)
   const harness = fakeCtx()
-  apply(harness.ctx, {
+  await apply(harness.ctx, {
     memoryDir: dirs.memory,
     notes: { rootDir: dirs.notes },
     backup: { dir: join(dirs.root, 'vault'), userDataDir: join(dirs.root, 'userdata') },
@@ -289,4 +289,43 @@ test('v2.1.0 热升级：注册表遗留旧版 hub-settings 句柄时重建新�
   } finally {
     clearHubRuntimes()
   }
+})
+
+test('v2.2.0 按需加载：根入口无静态子包导入；关闭的模块不加载，status 给出 loaded/loadMs', async () => {
+  const dirs = tempRoots('dsh-memory-hub-lazy-')
+  const rootSource = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  const subpackages = [
+    'dsh-memory-hub-auto-memory', 'dsh-memory-hub-notes', 'dsh-memory-hub-recall-check', 'dsh-memory-hub-auto-handoff',
+    'dsh-memory-hub-session-history', 'dsh-memory-hub-session-cleanup', 'dsh-memory-hub-instructions', 'dsh-memory-hub-vault',
+  ]
+  for (const pkg of subpackages) {
+    assert.equal(new RegExp(`^import .*['"]${pkg}['"]`, 'm').test(rootSource), false, `${pkg} 不应再被根入口静态导入`)
+    assert.ok(rootSource.includes(`import('${pkg}')`), `${pkg} 应有动态 import`)
+  }
+  const harness = fakeCtx()
+  await apply(harness.ctx, {
+    memoryDir: dirs.memory,
+    notes: { rootDir: dirs.notes },
+    backup: { dir: join(dirs.root, 'vault'), userDataDir: join(dirs.root, 'userdata') },
+    modules: { notes: false, vault: false, sessionHistory: false },
+  })
+  const statusRoute = harness.routes.find((r) => r.path === '/api/memory-hub/status')
+  const st = await callRoute(statusRoute)
+  assert.equal(st.status, 200)
+  assert.equal(st.body.moduleLoading, 'dynamic-per-enabled')
+  for (const key of ['notes', 'vault', 'sessionHistory']) {
+    assert.equal(st.body.modules[key].enabled, false, key + ' enabled=false')
+    assert.equal(st.body.modules[key].loaded, false, key + ' 不应加载')
+    assert.equal(st.body.modules[key].loadMs, 0, key + ' 未加载就没有耗时')
+    assert.equal(st.body.modules[key].error, undefined, key + ' 不因未加载报错')
+  }
+  for (const key of ['autoMemory', 'recallCheck', 'autoHandoff', 'sessionCleanup', 'instructions']) {
+    assert.equal(st.body.modules[key].enabled, true, key + ' enabled=true')
+    assert.equal(st.body.modules[key].loaded, true, key + ' 应已挂载')
+    assert.equal(typeof st.body.modules[key].loadMs, 'number', key + ' loadMs 应为数字')
+    assert.ok(st.body.modules[key].loadMs >= 0)
+  }
+  assert.equal(harness.tools.some((t) => t.name === 'memory_write'), true)
+  assert.equal(harness.tools.some((t) => t.name === 'note_write'), false, '关闭的 notes 不注册 note_write')
+  assert.equal(harness.routes.some((r) => r.path === '/api/memory-hub/vault'), false, '关闭的 vault 不注册路由')
 })

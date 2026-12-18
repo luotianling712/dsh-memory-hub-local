@@ -15,7 +15,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 // 类型层面:使 AssembleContext 的 agent 字段声明合并生效(来自 dsh-agent)
 import type {} from '@deepseek-ai/dsh-agent'
-import { MemoryStore, attachHubSettings } from './store.ts'
+import { MemoryStore, attachHubSettings, requireHubSettings } from './store.ts'
 import { AUTO_MEMORY_SETTING_KEYS, HUB_SETTING_FIELDS } from './hub-settings.js'
 import { registerMemoryTools } from './tools.ts'
 import { MEMORY_SECTION } from './prompt.ts'
@@ -26,8 +26,8 @@ import { registerConsolidation } from './consolidate.ts'
 import { registerDreaming } from './dream.ts'
 import { registerMemoryApi } from './memory-api.ts'
 
-const name = 'dsh-auto-memory'
-const inject = ['tools', 'systemPrompt']
+export const name = 'dsh-auto-memory'
+export const inject = ['tools', 'systemPrompt']
 
 /** 插件配置(schemastery 声明,默认值写在 schema;用户经 profile patch 覆盖,整表替换)。 */
 export interface Config {
@@ -64,7 +64,9 @@ export const Config: z<Config> = z.object({
 
 export function apply(ctx: Context, config: Config): void {
   // 共享设置句柄必需：唯一来源是 hub-settings.json（默认值+覆盖值），缺失直接拒绝挂载。
-  const hubSettings = attachHubSettings(config.hubSettings)
+  // 整包/独立安装总是显式传 config.hubSettings；测试 setup 可先用 attachHubSettings 预挂默认句柄。
+  // 两处都没有时 requireHubSettings 抛同样的「requires the shared hub settings handle」，不静默回退旧 settings.json。
+  const hubSettings = config.hubSettings === undefined ? requireHubSettings() : attachHubSettings(config.hubSettings)
   // resolve 归一:相对路径的记忆根会随 dsh 启动目录漂移,静默破坏持久性
   const rootDir = config.memoryDir !== undefined && config.memoryDir !== undefined && config.memoryDir.length > 0
     ? resolve(config.memoryDir)
@@ -119,7 +121,10 @@ export function apply(ctx: Context, config: Config): void {
       return `记忆整理未写入新记忆：${result.outcome}（检查 ${result.candidates} 条候选）。`
     },
     presentCall: () => ({ card: 'generic', title: 'Memory consolidate (manual)', kind: 'other', rawInput: {} }),
-  }))
+  }), {
+    // 与其它 memory_* 工具一致：会话记忆模式 off 时不下发、不可调用（workspace/default 仍可显式要求整理）。
+    when: ({ agent }) => sessionMode(agent.session) !== 'off',
+  })
 
   // P2-2:Web 面板 API(宿主半路由)。connection 服务由 web-app 组合提供,
   // 加载顺序晚于本插件——用 inject 回调等待服务就绪再注册(非 web 组合永不回调)。
@@ -193,4 +198,3 @@ export function apply(ctx: Context, config: Config): void {
     dreaming.tryRun(() => lastRoute)
   })
 }
-export default apply

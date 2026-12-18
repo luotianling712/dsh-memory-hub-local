@@ -44,7 +44,7 @@ function fakeCtx(services = {}) {
   return { ctx, tools, listeners, routes }
 }
 
-function mount(services = {}) {
+async function mount(services = {}) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-memory-hub-new-'))
   const memory = join(root, 'memory')
   const notes = join(root, 'notes')
@@ -55,7 +55,7 @@ function mount(services = {}) {
   // 会话查看记录等宿主存储也落到临时目录，避免写进真实 ~/.dsh
   process.env.DSH_HOME = dshHome
   const harness = fakeCtx(services)
-  apply(harness.ctx, { memoryDir: memory, notes: { rootDir: notes }, recall: { memoryDir: memory, notesDir: notes }, backup: { dir: join(root, 'vault'), userDataDir: join(root, 'userdata') } })
+  await apply(harness.ctx, { memoryDir: memory, notes: { rootDir: notes }, recall: { memoryDir: memory, notesDir: notes }, backup: { dir: join(root, 'vault'), userDataDir: join(root, 'userdata') } })
   return { root, memory, notes, ...harness }
 }
 
@@ -107,8 +107,8 @@ function findFile(dir, name, depth = 0) {
   return null
 }
 
-test('新增会话历史与指令编辑的工具和路由', () => {
-  const h = mount()
+test('新增会话历史与指令编辑的工具和路由', async () => {
+  const h = await mount()
   const names = h.tools.map((tool) => tool.name)
   for (const expected of ['session_history_search', 'session_history_events', 'session_history_read']) {
     assert.ok(names.includes(expected), 'missing tool: ' + expected)
@@ -125,7 +125,7 @@ test('新增会话历史与指令编辑的工具和路由', () => {
 })
 
 test('会话指令编辑器只能读写候选指令文件，并能新建工作区 AGENTS.md', async () => {
-  const h = mount()
+  const h = await mount()
   const route = h.routes.find((r) => r.path === '/api/memory-hub/instructions')
   const cwd = join(h.root, 'work')
   mkdirSync(cwd, { recursive: true })
@@ -187,7 +187,7 @@ test('会话指令编辑器只能读写候选指令文件，并能新建工作�
 })
 
 test('会话指令视图按加载器规则算预算与同组去重', async () => {
-  const h = mount()
+  const h = await mount()
   const route = h.routes.find((r) => r.path === '/api/memory-hub/instructions')
   const cwd = join(h.root, 'proj')
   mkdirSync(cwd, { recursive: true })
@@ -207,7 +207,7 @@ test('会话指令视图按加载器规则算预算与同组去重', async () =>
 })
 
 test('会话指令视图附带已登记工作区，可切换目标项目', async () => {
-  const h = mount({
+  const h = await mount({
     workspaceRegistry: {
       list: () => [
         { path: 'C:\\fake\\proj-a', title: 'proj-a' },
@@ -272,7 +272,7 @@ test('会话历史路由按工作区检索并拒绝跨工作区读取', async ()
       return { session: header, events: [{ seq: 3, type: 'assistant/message', time: 2000, data: { message: { content: [{ type: 'text', text: 'recent text' }] } } }] }
     },
   }
-  const h = mount({ sessionQuery })
+  const h = await mount({ sessionQuery })
   const search = h.routes.find((r) => r.path === '/api/memory-hub/sessions')
   const events = h.routes.find((r) => r.path === '/api/memory-hub/sessions/events')
   const read = h.routes.find((r) => r.path === '/api/memory-hub/sessions/read')
@@ -336,7 +336,7 @@ test('会话历史路由按工作区检索并拒绝跨工作区读取', async ()
     searchEvents: async () => ({ session: sameCwdSub.header, items: [{ seq: 3, type: 'assistant/message', time: 2000, snippet: 'sub' }] }),
     readEvent: async () => ({ ...sameCwdSub, session: sameCwdSub.header }),
   }
-  const h2 = mount({ sessionQuery: subQuery })
+  const h2 = await mount({ sessionQuery: subQuery })
   const t2 = (name) => h2.tools.find((tool) => tool.name === name)
   const selfExec = { agent: { session: { id: 'session-sub', header: { cwd: workCwd } } } }
   const subEvents = await t2('session_history_events').execute({ sessionId: 'session-sub', query: 'sub' }, exec)
@@ -351,7 +351,7 @@ test('会话历史路由按工作区检索并拒绝跨工作区读取', async ()
 })
 
 test('compaction/summary 不再把摘要写进记忆库', async () => {
-  const h = mount()
+  const h = await mount()
   const cwd = join(h.root, 'proj')
   mkdirSync(cwd, { recursive: true })
   const session = { id: 'session-abcdef12-0000', header: { cwd } }
@@ -371,7 +371,7 @@ test('compaction/summary 不再把摘要写进记忆库', async () => {
 
 test('compaction/summary 触发一次记忆自检提醒', async () => {
   const injected = []
-  const h = mount({ agents: { get: () => ({ inject: (message) => injected.push(message) }) } })
+  const h = await mount({ agents: { get: () => ({ inject: (message) => injected.push(message) }) } })
   const cwd = join(h.root, 'proj')
   mkdirSync(cwd, { recursive: true })
   const events = [{

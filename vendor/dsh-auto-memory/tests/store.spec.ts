@@ -206,7 +206,7 @@ describe('MemoryStore CRUD 与索引', () => {
   })
 
   it('project 作用域缺少 cwd 时抛错(不静默回退 process.cwd())', () => {
-    expect(() => store.dir('project')).toThrow(/session cwd/)
+    expect(() => store.dir('project')).toThrow(/会话的 cwd/)
   })
 
   it('readIndexSync:无索引返回 null;写入后可读', async () => {

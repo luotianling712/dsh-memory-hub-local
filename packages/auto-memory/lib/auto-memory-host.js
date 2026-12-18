@@ -6190,6 +6190,8 @@ function registerMemoryApi(ctx, store, rootDir, config, sessionModes, worktrees)
 * 插件形态:export const name / inject / Config / apply(严禁 default export,
 * Loader 会折叠默认导出并丢失 inject —— 官方 postmortem 0001)。
 */
+const name = "dsh-auto-memory";
+const inject = ["tools", "systemPrompt"];
 const Config = z.object({
 	maxBytes: z.number().default(HUB_SETTING_FIELDS.maxBytes.default),
 	memoryDir: z.string(),
@@ -6201,7 +6203,7 @@ const Config = z.object({
 	staleAfterDays: z.number().default(HUB_SETTING_FIELDS.staleAfterDays.default)
 });
 function apply(ctx, config) {
-	const hubSettings = attachHubSettings(config.hubSettings);
+	const hubSettings = config.hubSettings === void 0 ? requireHubSettings() : attachHubSettings(config.hubSettings);
 	const rootDir = config.memoryDir !== void 0 && config.memoryDir !== void 0 && config.memoryDir.length > 0 ? resolve(config.memoryDir) : join(resolveDshHome(), "memory");
 	const live = { ...config };
 	for (const field of AUTO_MEMORY_SETTING_KEYS) Object.defineProperty(live, field, {
@@ -6252,7 +6254,7 @@ function apply(ctx, config) {
 			kind: "other",
 			rawInput: {}
 		})
-	}));
+	}), { when: ({ agent }) => sessionMode(agent.session) !== "off" });
 	ctx.inject(["connection"], (fiberCtx) => {
 		registerMemoryApi(fiberCtx, store, rootDir, live, modes, worktrees);
 	});
@@ -6305,4 +6307,4 @@ function apply(ctx, config) {
 		dreaming.tryRun(() => lastRoute);
 	});
 }
-export { Config, apply, apply as default };
+export { Config, apply, inject, name };

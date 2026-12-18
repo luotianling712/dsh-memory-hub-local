@@ -7,7 +7,7 @@
 //     本行 Config 的运行时可调字段为旧版兼容（可选、无默认值）：显式给出时作为 profile 默认基线。
 // v2.1.0（P0-2）：不再在 before-handoff 自动调用整理 LLM；整理改为用户显式调用 memory_consolidate。
 import z from '@deepseek-ai/schemastery'
-import applyHost from './lib/auto-memory-host.js'
+import { apply as applyHost } from './lib/auto-memory-host.js'
 import { AUTO_MEMORY_SETTING_KEYS, HUB_SETTING_FIELDS } from 'dsh-memory-hub-core/hub-settings'
 import { acquireHubRuntime, hubRuntimeOfSettings } from 'dsh-memory-hub-core/runtime'
 

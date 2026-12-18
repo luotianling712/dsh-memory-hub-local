@@ -66,10 +66,10 @@ function restoreEnv(world) {
   else process.env.DSH_AGENTS_HOME = world.oldAg
 }
 
-function mount(world, extra = {}) {
+async function mount(world, extra = {}) {
   useWorldEnv(world)
   const harness = fakeCtx()
-  apply(harness.ctx, {
+  await apply(harness.ctx, {
     memoryDir: world.memory,
     notes: { rootDir: world.notes },
     backup: { dir: world.vault, userDataDir: world.userData, full: true },
@@ -133,7 +133,7 @@ function writeMemory(world, name, body) {
   writeFileSync(join(world.memory, `${name}.md`), `---\nname: ${name}\ndescription: desc\ntype: project\n---\n\n${body}\n`, 'utf8')
 }
 
-test('v0.3.25：默认保险库是与盘符/DSH_HOME 无关的用户数据目录，显式配置与环境变量优先，支持 ~', () => {
+test('v0.3.25：默认保险库是与盘符/DSH_HOME 无关的用户数据目录，显式配置与环境变量优先，支持 ~', async () => {
   const prev = process.env.DSH_MEMORY_HUB_VAULT_DIR
   delete process.env.DSH_MEMORY_HUB_VAULT_DIR
   try {
@@ -184,7 +184,7 @@ test('启动即自动快照：记忆、笔记、全局 AGENTS.md 都进保险库
     writeMemory(world, 'alpha', 'ALPHA BODY')
     writeFileSync(join(world.notes, 'n1.md'), '# note one\n')
     writeFileSync(join(world.dshHome, 'AGENTS.md'), '# agents\n')
-    const h = mount(world)
+    const h = await mount(world)
     try {
       const ids = snapshotIds(world)
       assert.equal(ids.length, 1, '启动应拍一份快照')
@@ -229,7 +229,7 @@ test('模拟升级清空：memoryDir 被整个删掉后重启，自动从最新�
     writeFileSync(join(world.memory, 'MEMORY.md'), '- [alpha](alpha.md) — desc\n')
     writeFileSync(join(world.notes, 'n1.md'), '# note original\n')
     writeFileSync(join(world.dshHome, 'AGENTS.md'), '# agents original\n')
-    const h1 = mount(world)
+    const h1 = await mount(world)
     dispose(h1)
     const originalAlpha = readFileSync(join(world.memory, 'alpha.md'), 'utf8')
 
@@ -238,7 +238,7 @@ test('模拟升级清空：memoryDir 被整个删掉后重启，自动从最新�
     rmSync(join(world.dshHome, 'AGENTS.md'), { force: true })
     writeFileSync(join(world.notes, 'n1.md'), '# note changed later\n')
 
-    const h2 = mount(world)
+    const h2 = await mount(world)
     try {
       assert.equal(existsSync(join(world.memory, 'alpha.md')), true, 'alpha.md 应被自动恢复')
       assert.equal(readFileSync(join(world.memory, 'alpha.md'), 'utf8'), originalAlpha)
@@ -254,12 +254,12 @@ test('模拟升级清空：memoryDir 被整个删掉后重启，自动从最新�
   }
 })
 
-test('用户主动清空全部记忆（标记仍在）后重启，不会自动复活被删的记忆', () => {
+test('用户主动清空全部记忆（标记仍在）后重启，不会自动复活被删的记忆', async () => {
   const world = makeWorld()
   try {
     writeMemory(world, 'temp', 'TEMP BODY')
     writeMemory(world, 'keepme', 'KEEP BODY')
-    const h1 = mount(world)
+    const h1 = await mount(world)
     dispose(h1)
 
     // 模拟 memory_delete_all：只删 .md 与 .history，标记与设置文件保留
@@ -268,7 +268,7 @@ test('用户主动清空全部记忆（标记仍在）后重启，不会自动�
     }
     assert.ok(existsSync(join(world.memory, VAULT_MARKER_FILENAME)))
 
-    const h2 = mount(world)
+    const h2 = await mount(world)
     try {
       assert.equal(existsSync(join(world.memory, 'keepme.md')), false, '不能把用户主动删掉的记忆复活')
       assert.equal(existsSync(join(world.memory, 'temp.md')), false)
@@ -280,15 +280,15 @@ test('用户主动清空全部记忆（标记仍在）后重启，不会自动�
   }
 })
 
-test('已有记忆但无标记的旧库首次加载：不触发自动恢复，只写标记并备份', () => {
+test('已有记忆但无标记的旧库首次加载：不触发自动恢复，只写标记并备份', async () => {
   const world = makeWorld()
   try {
     writeMemory(world, 'alpha', 'ALPHA BODY')
-    const h1 = mount(world)
+    const h1 = await mount(world)
     dispose(h1)
     rmSync(join(world.memory, VAULT_MARKER_FILENAME), { force: true })
     writeMemory(world, 'alpha', 'UPDATED BODY')
-    const h2 = mount(world)
+    const h2 = await mount(world)
     try {
       assert.match(readFileSync(join(world.memory, 'alpha.md'), 'utf8'), /UPDATED BODY/)
       assert.ok(existsSync(join(world.memory, VAULT_MARKER_FILENAME)))
@@ -305,7 +305,7 @@ test('保留份数 backupKeep=2：只留最新两份，旧快照被清；不同�
   try {
     writeFileSync(join(world.memory, 'hub-settings.json'), JSON.stringify({ backupKeep: 2 }))
     writeMemory(world, 'a', 'v1')
-    const h = mount(world)
+    const h = await mount(world)
     try {
       const route = vaultRoute(h)
       assert.equal(snapshotIds(world).length, 1)
@@ -333,7 +333,7 @@ test('手动恢复：把当前内容覆盖回旧快照，并先保存 pre-restor
   const world = makeWorld()
   try {
     writeMemory(world, 'a', 'V1')
-    const h = mount(world)
+    const h = await mount(world)
     try {
       const route = vaultRoute(h)
       const first = snapshotIds(world)[0]
@@ -364,7 +364,7 @@ test('verify 检测快照数据被篡改；路由拒绝非 loopback 与未知动
   const world = makeWorld()
   try {
     writeMemory(world, 'a', 'GOOD')
-    const h = mount(world)
+    const h = await mount(world)
     try {
       const route = vaultRoute(h)
       const ok = await callRoute(route, { method: 'POST', body: { action: 'verify' } })
@@ -395,7 +395,7 @@ test('记忆写入后（fs.watch 防抖）自动产生 change 快照', async () 
   const world = makeWorld()
   try {
     writeMemory(world, 'a', 'initial')
-    const h = mount(world)
+    const h = await mount(world)
     try {
       assert.equal(snapshotIds(world).length, 1)
       writeMemory(world, 'a', 'changed by write')
@@ -417,7 +417,7 @@ test('设置接口暴露保险库开关/份数/间隔并可保存；关闭后启
   const world = makeWorld()
   try {
     writeMemory(world, 'a', 'x')
-    const h1 = mount(world)
+    const h1 = await mount(world)
     try {
       const settings = h1.routes.find((r) => r.path === '/api/memory-hub/settings')
       const get = await callRoute(settings)
@@ -434,7 +434,7 @@ test('设置接口暴露保险库开关/份数/间隔并可保存；关闭后启
 
     // 关闭后重挂：不再自动快照（已有份数不变）
     const before = snapshotIds(world).length
-    const h2 = mount(world)
+    const h2 = await mount(world)
     try {
       assert.equal(snapshotIds(world).length, before)
     } finally {
@@ -445,12 +445,12 @@ test('设置接口暴露保险库开关/份数/间隔并可保存；关闭后启
   }
 })
 
-test('根级审计流水不进快照，不影响去重；listFilesRecursive 跳过符号链接目标外的内容', () => {
+test('根级审计流水不进快照，不影响去重；listFilesRecursive 跳过符号链接目标外的内容', async () => {
   const world = makeWorld()
   try {
     writeMemory(world, 'a', 'x')
     writeFileSync(join(world.memory, 'audit.jsonl'), '{"x":1}\n')
-    const h = mount(world)
+    const h = await mount(world)
     try {
       const id = snapshotIds(world)[0]
       const manifest = JSON.parse(readFileSync(join(world.vault, 'snapshots', id, 'manifest.json'), 'utf8'))
@@ -465,7 +465,7 @@ test('根级审计流水不进快照，不影响去重；listFilesRecursive 跳�
   }
 })
 
-test('v0.3.25：validateVaultDir 拒绝相对路径、盘符根以及位于记忆库/笔记库/DSH_HOME 内的目录', () => {
+test('v0.3.25：validateVaultDir 拒绝相对路径、盘符根以及位于记忆库/笔记库/DSH_HOME 内的目录', async () => {
   const memory = join(tmpdir(), 'vd-mem')
   const notes = join(tmpdir(), 'vd-notes')
   const dsh = join(tmpdir(), 'vd-dsh')
@@ -482,7 +482,7 @@ test('v0.3.25：validateVaultDir 拒绝相对路径、盘符根以及位于记�
   }
 })
 
-test('v0.3.25：保险库目录不可写时 init 记 lastError、writable=false，快照拒绝执行且不抛出宿主', () => {
+test('v0.3.25：保险库目录不可写时 init 记 lastError、writable=false，快照拒绝执行且不抛出宿主', async () => {
   const world = makeWorld()
   try {
     const blocker = join(world.root, 'blocker-file')
@@ -502,7 +502,7 @@ test('v0.3.25：保险库目录不可写时 init 记 lastError、writable=false�
   }
 })
 
-test('v0.3.25：目录位于 memoryDir 内部时拒绝启用保险库，不改动源目录', () => {
+test('v0.3.25：目录位于 memoryDir 内部时拒绝启用保险库，不改动源目录', async () => {
   const world = makeWorld()
   try {
     writeMemory(world, 'alpha', 'ALPHA')
@@ -520,7 +520,7 @@ test('v0.3.25：目录位于 memoryDir 内部时拒绝启用保险库，不改�
   }
 })
 
-test('v0.3.21/0.4.0：full=true 时 DSH_HOME 全覆盖，但凭据/密钥类不进；node_modules/cache/二进制/日志不进', () => {
+test('v0.3.21/0.4.0：full=true 时 DSH_HOME 全覆盖，但凭据/密钥类不进；node_modules/cache/二进制/日志不进', async () => {
   const world = makeWorld()
   try {
     writeMemory(world, 'a', 'x')
@@ -544,7 +544,7 @@ test('v0.3.21/0.4.0：full=true 时 DSH_HOME 全覆盖，但凭据/密钥类不�
     put('channel-pack/checkin.json', '{}')
     put('.credentials.yaml', 'secret: yes')
     writeFileSync(join(world.dshHome, 'AGENTS.md'), '# agents\n')
-    const h = mount(world)
+    const h = await mount(world)
     try {
       const id = snapshotIds(world)[0]
       const manifest = JSON.parse(readFileSync(join(world.vault, 'snapshots', id, 'manifest.json'), 'utf8'))
@@ -569,7 +569,7 @@ test('v0.3.21/0.4.0：full=true 时 DSH_HOME 全覆盖，但凭据/密钥类不�
   }
 })
 
-test('v0.3.21：memoryDir 路径变化（DSH_HOME 迁移）后仍能从旧快照自动恢复', () => {
+test('v0.3.21：memoryDir 路径变化（DSH_HOME 迁移）后仍能从旧快照自动恢复', async () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-vault-pathchange-'))
   const dsh = join(root, 'dsh-home')
   const notes = join(root, 'notes')
@@ -631,7 +631,7 @@ test('v0.3.22：sessions/attachments 等非记忆目录变化也触发快照，�
   }
 })
 
-test('v0.3.22：恢复前先校验；篡改的快照被拒绝且不覆盖当前数据；自动恢复跳过坏快照回退到旧的好快照', () => {
+test('v0.3.22：恢复前先校验；篡改的快照被拒绝且不覆盖当前数据；自动恢复跳过坏快照回退到旧的好快照', async () => {
   const world = makeWorld()
   try {
     useWorldEnv(world)
@@ -666,7 +666,7 @@ test('v0.3.22：恢复前先校验；篡改的快照被拒绝且不覆盖当前�
   }
 })
 
-test('v0.3.22：不完整快照（complete=false）校验不通过且被拒绝恢复', () => {
+test('v0.3.22：不完整快照（complete=false）校验不通过且被拒绝恢复', async () => {
   const world = makeWorld()
   try {
     useWorldEnv(world)
@@ -692,7 +692,7 @@ test('v0.3.22：不完整快照（complete=false）校验不通过且被拒绝�
   }
 })
 
-test('v0.3.22：跨快照硬链接去重——未变文件共享 inode，两份快照都校验通过', () => {
+test('v0.3.22：跨快照硬链接去重——未变文件共享 inode，两份快照都校验通过', async () => {
   const world = makeWorld()
   try {
     useWorldEnv(world)
@@ -720,7 +720,7 @@ test('v0.3.22：跨快照硬链接去重——未变文件共享 inode，两份�
   }
 })
 
-test('v0.3.22：退出前补拍 exit 快照（process exit 监听在 dispose 时移除）', () => {
+test('v0.3.22：退出前补拍 exit 快照（process exit 监听在 dispose 时移除）', async () => {
   const world = makeWorld()
   let h
   try {
@@ -805,7 +805,7 @@ test('v0.3.25：set-dir 校验目标并写入 profile backup.dir（保留其它�
   }
 })
 
-test('v0.3.27：resolveUserDataDir 默认位置按平台、配置与环境变量覆盖', () => {
+test('v0.3.27：resolveUserDataDir 默认位置按平台、配置与环境变量覆盖', async () => {
   assert.equal(
     resolveUserDataDir('', { platform: 'win32', env: { APPDATA: 'C:\\Users\\alice\\AppData\\Roaming' }, homedir: 'C:\\Users\\alice' }),
     'C:\\Users\\alice\\AppData\\Roaming\\@deepseek-ai\\dsh-desktop',
@@ -856,7 +856,7 @@ test('v0.3.27/0.4.0：桌面端 userData 进保险库（full=true；跳过 Chrom
     writeFileSync(join(world.userData, 'lockfile'), '')
     assert.equal(validateVaultDir(join(world.userData, 'vault'), { userDataDir: world.userData }).ok, false)
 
-    const h = mount(world)
+    const h = await mount(world)
     try {
       const ids = snapshotIds(world)
       const manifest = JSON.parse(readFileSync(join(world.vault, 'snapshots', ids[0], 'manifest.json'), 'utf8'))
@@ -885,7 +885,7 @@ test('v0.3.27/0.4.0：桌面端 userData 进保险库（full=true；跳过 Chrom
 })
 
 
-test('v0.4.0：index 默认 backup.full=false 只备份 core（memory/notes/instructions），系统态目录与凭据不进快照', () => {
+test('v0.4.0：index 默认 backup.full=false 只备份 core（memory/notes/instructions），系统态目录与凭据不进快照', async () => {
   const world = makeWorld()
   try {
     useWorldEnv(world)
@@ -896,7 +896,7 @@ test('v0.4.0：index 默认 backup.full=false 只备份 core（memory/notes/inst
     mkdirSync(join(world.dshHome, 'storages'), { recursive: true }); writeFileSync(join(world.dshHome, 'storages', 'x.json'), '{}')
     writeFileSync(join(world.dshHome, '.credentials.yaml'), 'secret: yes')
     const harness = fakeCtx()
-    apply(harness.ctx, { memoryDir: world.memory, notes: { rootDir: world.notes }, recall: { memoryDir: world.memory, notesDir: world.notes }, backup: { dir: world.vault, userDataDir: world.userData } })
+    await apply(harness.ctx, { memoryDir: world.memory, notes: { rootDir: world.notes }, recall: { memoryDir: world.memory, notesDir: world.notes }, backup: { dir: world.vault, userDataDir: world.userData } })
     try {
       const ids = snapshotIds(world)
       const manifest = JSON.parse(readFileSync(join(world.vault, 'snapshots', ids[0], 'manifest.json'), 'utf8'))
@@ -909,7 +909,7 @@ test('v0.4.0：index 默认 backup.full=false 只备份 core（memory/notes/inst
   } finally { restoreEnv(world); rmSync(world.root, { recursive: true, force: true }) }
 })
 
-test('v0.4.0：时间分档保留——keep 份之外保留 24h 每小时代表 + 7d 每天代表', () => {
+test('v0.4.0：时间分档保留——keep 份之外保留 24h 每小时代表 + 7d 每天代表', async () => {
   const now = Date.UTC(2026, 11, 18, 12, 0, 0)
   const H = 3600000
   const mk = (id, ago, reason = 'change') => ({ id, createdAtMs: now - ago, createdAt: new Date(now - ago).toISOString(), reason })
@@ -926,7 +926,7 @@ test('v0.4.5：手动恢复默认只恢复 core（memory/notes/instructions）�
   try {
     writeMemory(world, 'scope-core', 'V1')
     writeFileSync(join(world.dshHome, 'system.txt'), 'SYS-V1')
-    const h = mount(world)
+    const h = await mount(world)
     try {
       const route = vaultRoute(h)
       const ids = snapshotIds(world)

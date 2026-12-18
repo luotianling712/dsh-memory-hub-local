@@ -7,6 +7,9 @@
 **v2.1.0**：运行时可调项统一收进 `<记忆根>/hub-settings.json`（profile 只留路径/模块开关等锚点）；
 设置页只提交改动字段、显示每项来源并支持逐字段恢复；旧版的整表覆盖残留、旧 profile 可调项与
 `handoff.json` 在首次启动自动备份迁移；交接前不再自动调用整理 LLM（`autoSummarize` 改为手动整理开关，默认关）。
+**v2.2.0（收尾优化）**：根入口改为按 `modules.*` 动态 `import()` 启用模块（关闭的模块完全不加载，启用模块并行加载）；
+`client.js` 用 rolldown 生产压缩（529,793 → 346,687 B，−34.6%）；vendor 上游 vitest 测试桩/契约适配至全部 298 条通过；
+清理本机 profile 中已迁移的旧运行时可调项（只留路径锚点）。详细见 `CHANGELOG.md`。
 
 ## 统一界面
 
@@ -54,10 +57,10 @@
 每个 `packages/*` 子包都有自己的 `package.json`、`dsh.bundle.patch` 指向的 `cordis.patch.yml`、中英 locale 与 `icon.svg`；
 `index.js` 只做命名导出（`name` / `inject` / `Config` / `apply`），不默认导出。
 整包 `index.js` 保留旧 profile 的 `id: memory-hub` 兼容（路径锚点与 `modules.*` 开关继续生效；v2.1.0 起旧运行时可调项只用于一次性迁移到 hub-settings），
-按 `modules.*` 调用子包的 `apply`；子包独立安装时用 `dsh-memory-hub-core/runtime` 的共享运行时取得同一份 `hub-settings.json`。
+按 `modules.*` 只对启用的子包动态 `import()` 并调用其 `apply`（关闭的模块连实现都不加载）；子包独立安装时用 `dsh-memory-hub-core/runtime` 的共享运行时取得同一份 `hub-settings.json`。
 独立子包只含宿主能力，不含「记忆中枢」面板与 `/api/memory-hub/settings`；不要与整包同时安装同一模块。
 整包与子包的 tgz 由 `node tools/pack-packages.mjs` 产出（`bundleDependencies` 随包携带 core / 子包，无需 npm registry）。
-`client.js` 仍是整包唯一的 `dsh.client`，仍从 `vendor/` + `tools/client-hub-tail.js` 重建，不随宿主拆分。
+`client.js` 仍是整包唯一的 `dsh.client`，仍从 `vendor/` + `tools/client-hub-tail.js` 重建，不随宿主拆分；构建末尾用 rolldown 压缩成生产产物（可读源在 `tools/client-hub-tail.js` 与 `vendor/*/src`）。
 
 上游源码树 vendored 在 `vendor/`：`vendor/dsh-auto-memory` 是上游 1.13.0 的 TS/TSX 源码（含本仓库补丁），
 `vendor/dsh-note` 是上游 0.2.0 原始 JS。`node tools/build-client.mjs` 先用 tsdown（rolldown）从 TS 源码
@@ -168,7 +171,7 @@ v2.1.0 起交接设置并入统一运行时设置：在记忆中枢「交接」�
 
 - 路径锚点：`memoryDir`、`notes.rootDir`（旧顶层 `rootDir` 兼容）、`recall.memoryDir` / `recall.notesDir`（留空跟随记忆库/笔记库）、`backup.dir` / `backup.userDataDir` / `backup.full`、`modules.*`。
 - 旧版 profile 中显式写过的运行时可调项（`maxBytes`、`enableUserScope`、`autoSummarize*`、`minImportance`、`staleAfterDays`、`recall.enabled/reportLimit/injectReminder/dedupe`、`handoff.*`）仍可被 schema 接收，但只用于首次启动的一次性迁移：与内置默认不同的显式值会迁成 `hub-settings.json` 覆盖值（保留用户意图）；`autoSummarize` 例外——旧 true 不迁移，新语义为「允许手动整理」且默认 false。迁移完成后这些字段留在 profile 里不再影响运行时。
-- 模块开关只决定整包是否挂载对应子包（关闭的模块不注册工具/路由/监听）；拆包与独立安装见 [`docs/PACKAGES.md`](./docs/PACKAGES.md)。
+- 模块开关只决定整包是否挂载对应子包（关闭的模块不被动态 import、不注册工具/路由/监听）；拆包与独立安装见 [`docs/PACKAGES.md`](./docs/PACKAGES.md)。
 
 ## 运行时设置
 
@@ -202,10 +205,10 @@ v2.1.0 起交接设置并入统一运行时设置：在记忆中枢「交接」�
 ```sh
 npm install                              # 根目录安装工作区链接（9 个 packages/* 子包 + devDependencies 测试替身；.npmrc 设 legacy-peer-deps 以允许 0.0.0-test 替身；node_modules 不入库）
 cd vendor/dsh-auto-memory && npm ci      # 仅首次/升级上游后；node_modules 与 lib 不入库
-cd ../.. && node tools/build-client.mjs  # tsdown 从 vendor TS/TSX 源码构建 host+client → 组装 client.js 并同步 packages/auto-memory/lib/auto-memory-host.js
+cd ../.. && node tools/build-client.mjs  # tsdown 构建 host+client → 组装 client.js → rolldown 生产压缩 → 同步 packages/auto-memory/lib/auto-memory-host.js（SKIP_CLIENT_MINIFY=1 可跳过压缩调试）
 node tools/check-vendor-patches.mjs     # 校验 vendor 源与构建产物的补丁锚点
-node --test "test/*.test.js"            # 本包自有回归测试（v2.1.0 为 119 条，含拆包契约与设置单源/迁移/手动整理/热升级用例）
-cd vendor/dsh-auto-memory && npm test   # vendor 上游 vitest（需在 vendor 目录单独跑；其中部分用例依赖旧的设置桩，见开发日志）
+node --test "test/*.test.js"            # 本包自有回归测试（v2.2.0 为 120 条，含拆包契约、设置单源/迁移/手动整理/热升级/按需加载用例）
+cd vendor/dsh-auto-memory && npm test   # vendor 上游 vitest（v2.2.0 起 298/298 全绿：测试 setup 挂真实 hub-settings 句柄，旧 settings.spec 改为当前契约）
 node tools/pack-packages.mjs --out <目录>  # 产出 core + 8 子包 + 整包共 10 个 tgz（另有 --skip-build）
 ```
 
@@ -215,7 +218,7 @@ node tools/pack-packages.mjs --out <目录>  # 产出 core + 8 子包 + 整包�
 
 ## 版本号规则
 
-版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是上游源码树 + tsdown 真构建，**v2.0.0** 是把 8 个宿主模块拆成独立 npm 包并抽出共享 core，**v2.1.0** 是设置单源 / 配置源统一 / 交接时点撤掉自动整理 LLM 的架构级修复（有自动备份迁移）。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
+版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是上游源码树 + tsdown 真构建，**v2.0.0** 是把 8 个宿主模块拆成独立 npm 包并抽出共享 core，**v2.1.0** 是设置单源 / 配置源统一 / 交接时点撤掉自动整理 LLM 的架构级修复（有自动备份迁移），**v2.2.0** 是收尾优化（按需动态加载、client 压缩、vendor 测试全绿与旧 profile 清理）。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
 
 ## 授权
 

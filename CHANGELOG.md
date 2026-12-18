@@ -3,6 +3,22 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.2.0 — 2026-12-18
+
+**一般版本更新（收尾优化）**：把 v2.1.0 遗留的测试、加载开销与旧 profile 残留收干净；不改运行时设置语义，已有数据无需二次迁移。
+
+- **运行层按需加载（真实减负）**：根 `index.js` 去掉 8 个子包与 vault 的静态导入，改为 `apply` 内按 `modules.*` 只对启用的模块调用 `import()`，并并行加载；关闭的模块连实现代码都不进入内存（此前只是不调用其 `apply`，静态 import 仍会整包加载）。`apply` 改为 async（Cordis Fiber 原生等待返回的 Promise；设置/状态路由在任何 await 之前同步注册，秒开可读）。`GET /api/memory-hub/status` 新增 `moduleLoading: 'dynamic-per-enabled'` 与每个模块的 `loadMs`（关闭模块 `loadMs: 0`）。保险库的 `resolveUserDataDir` 也随 vault 模块一起延后加载。
+- **前端体积压缩 −34.6%**：`tools/build-client.mjs` 在生成 client.js 后用 vendor 已安装的 rolldown 做生产压缩（IIFE，保留 `window.__ModuleLoader__.load` 外壳与所有字符串/文案），529,793 B → 346,687 B。可读源码仍在 `tools/client-hub-tail.js` 与 `vendor/*/src`；`client.test.js` 的源码结构断言改读可读构建输入，行为断言改为执行真实压缩产物并加 <400KB 体积守门。
+- **vendor 上游测试修绿（298/298，29 个文件全过）**：
+  - 新增 `vendor/dsh-auto-memory/vitest.config.ts` 与 `tests/setup-hub-settings.ts`：每个测试用例挂一份真实 `createHubSettings` 句柄（唯一 schema），替代旧 settings.json 假设；`src/hub-settings.ts` 空类型桩换成从 `packages/core/lib/hub-settings.js` 重导出的真实 schema（仅测试/类型期；生产仍 external 到 `dsh-memory-hub-core/hub-settings`）。
+  - 重写已失效的 `tests/settings.spec.ts`（旧 `src/settings.ts` 在 0.4.7 已删）为当前 hub-settings 契约测试：Config 默认值来自共享 schema（autoSummarize 默认 false）、update 只写 patch、null 恢复默认、越界/类型错/未知字段整体拒绝、memorySettingsOverrides 只暴露 auto-memory 字段。
+  - 修正测试自身对旧签名的调用（`registerMemoryApi` 多传的 settings 兼容参数、worktree 的 `worktrees` 位置）与本地化后过时的英文报错断言（日期/锁定/项目/scope/disabled 等改为当前中文消息或稳定关键词）。
+  - **顺带修掉两个真实代码问题**：① vendor `src/index.ts` 之前仍是 default export + 未导出的 `name`/`inject`，违反「只做命名导出」约定并使 `ctx.plugin` 丢失 inject；现改为 `export const name/inject` 并移除 default export（`packages/auto-memory/index.js` 改命名导入）；② 新工具 `memory_consolidate` 注册时未加会话记忆模式门控，`off` 模式仍下发工具并报「未开启」；现在与其它 `memory_*` 一致用 `when: ({ agent }) => sessionMode(agent.session) !== 'off'`。
+- **本机 profile 清理（一次性、先备份）**：把 `F:\dsh-home\profiles\desktop\cordis.patch.yml` 的 memory-hub 块中已废弃的 `handoff: {thresholdRatio: 0.3, thresholdTokens: 0}` 删除（备份：`F:\deepseek-work\src-backups\memory-hub-v2.1.0-pre\live\cordis.patch.before-v2.2.0-cleanup.yml`）。profile 现在只剩路径锚点 `notes.rootDir`、`backup.dir` 等；现已无任何旧调项留在 profile。迁移时按旧语义「保留当时实际生效值」，旧 profile 的 0.3 仅作为迁移前默认基线参与判断。
+- **本机 hub-settings 当前状态（重要，未擅自回滚）**：本轮工作期间（14:46:02–14:46:38，早于 15:02 的 profile 清理；非本轮测试/脚本写入）`hub-settings.json` 被外部/界面侧操作改动，vault 快照记录了状态序列：14:46:02 只剩 `backupHourlyHours:6, backupDailyDays:3`（handoffThresholdRatio 覆盖已被移除），14:46:17 只剩 `backupDailyDays:3`，14:46:20 又出现 `backupDailyDays:3, backupHourlyHours:6`，14:46:38 最终为 `{backupDailyDays:3}`。当前因此只有 1 个覆盖（profile 0 / 内置 29），`handoffThresholdRatio` 回默认 0.5（交接比例实际值不变）、`backupHourlyHours` 回默认 24（原 6，若需恢复请在设置页重设）。该变化与 profile 清理无因果关系；若想恢复 6/0.5 覆盖请在「记忆→设置 / 交接」里改回，届时仍只写改动字段。
+- **未做（有意保留，非遗漏）**：`client.js` 仍是单包立即加载（DSH 单包只能声明一个 `dsh.client`；本轮以运行时按需加载 + 前端压缩替代按 tab 拆包，若将来必须拆可在包内用 `require.async` chunk）；`modules.*` 默认仍全开（收窄默认范围会让现有用户升级后静默丢失笔记/交接/保险库等模块，破坏向后兼容；需要精简的用户可显式关闭）；真实模型的手动整理/真实交接阈值端到端消耗性验证未在本轮执行（仍由 fake LLM 单测覆盖主要分支）。
+- **验证**：自有 `node --test "test/*.test.js"` **120/120**（新增按需加载/无静态子包导入/`loadMs` 断言）；vendor `npx vitest run` **298/298**；`check-vendor-patches` 全过（client 源码锚点改指 `tools/client-hub-tail.js`，`client.js` 只校验 `__ModuleLoader__` 外壳）；`build-client.mjs` 可重复构建（压缩产物稳定）。
+
 ## 2.1.0 — 2026-12-18
 
 **一般版本更新**：按架构复盘（工作区 `logs/arch-review-20261218/ARCH-REVIEW-v2.md`）实施 P0-1 / P0-2 / P0-3，并补只读运行状态诊断。核心不重写；数据格式有一次性自动迁移（先备份）。

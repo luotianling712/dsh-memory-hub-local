@@ -54,7 +54,8 @@ function mount(homeDir: string, staleAfterDays = 0,
   }
   // 只需 connection 服务的假 Context:registerMemoryApi 只调用 ctx.get('connection')
   const ctx = { get: (name: string) => name === 'connection' ? connection : name === 'sessions' ? live : undefined } as unknown as Context
-  registerMemoryApi(ctx, store, join(base, 'memory-root'), { maxBytes: 4096, homeDir, staleAfterDays }, { maxBytes: 4096 }, modes)
+  // v2.1.0 签名：config 之后是 sessionModes、worktrees；运行时可调项来自 setup 挂接的共享 hub-settings 句柄。
+  registerMemoryApi(ctx, store, join(base, 'memory-root'), { maxBytes: 4096, homeDir, staleAfterDays }, modes)
 }
 
 async function seedClaude(): Promise<void> {

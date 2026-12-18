@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url'
 const here = fileURLToPath(new URL('.', import.meta.url))
 const clientPath = new URL('../client.js', import.meta.url)
 const source = readFileSync(clientPath, 'utf8')
+// v2.2.0：client.js 是压缩产物；可读的界面源码在 tools/client-hub-tail.js（构建输入），
+// 源码结构/文案键的守门断言读它，行为断言仍执行真实压缩产物。
+const tailSource = readFileSync(new URL('../tools/client-hub-tail.js', import.meta.url), 'utf8')
 
 /** 在沙箱里执行 client.js，捕获注册的 factory。 */
 function loadFactory(overrides = {}) {
@@ -50,6 +53,7 @@ test('client.js 注册 dsh-memory-hub-local 工厂', () => {
   assert.ok(registered, '应调用 __ModuleLoader__.load')
   assert.equal(registered.id, 'dsh-memory-hub-local')
   assert.equal(typeof registered.factory, 'function')
+  assert.ok(source.length < 400_000, '压缩后的 client.js 应小于 400KB，实际 ' + source.length)
 })
 
 test('factory 导出合并后的 inject 与 apply，两个子块都挂上', () => {
@@ -97,29 +101,29 @@ test('factory 导出合并后的 inject 与 apply，两个子块都挂上', () =
 })
 
 test('会话标签带工作区范围选择与 attach 文案', () => {
-  assert.ok(source.includes('sessionsScopeCwd'), '应有「当前工作区」范围选项')
-  assert.ok(source.includes('sessionsScopeAll'), '应有「全部工作区」范围选项')
-  assert.ok(source.includes("scope === 'all'"), '范围切换应影响 cwd 参数')
+  assert.ok(tailSource.includes('sessionsScopeCwd'), '应有「当前工作区」范围选项')
+  assert.ok(tailSource.includes('sessionsScopeAll'), '应有「全部工作区」范围选项')
+  assert.ok(tailSource.includes("scope === 'all'"), '范围切换应影响 cwd 参数')
 })
 
 test('会话详情带「归入当前工作区」入口并以 attach 动作打到交接路由', () => {
   // SessionsPanel 不对外导出，只能守门式断言构建产物里的接线与文案键。
-  assert.ok(source.includes("action: 'attach'"), '应发送 attach 动作')
-  assert.ok(source.includes("sessionId: target.id"), 'attach 应带上选中会话 id')
-  assert.ok(source.includes("'/api/memory-hub/handoff'"), 'attach 应打到 handoff 路由')
+  assert.ok(tailSource.includes("action: 'attach'"), '应发送 attach 动作')
+  assert.ok(tailSource.includes("sessionId: target.id"), 'attach 应带上选中会话 id')
+  assert.ok(tailSource.includes("'/api/memory-hub/handoff'"), 'attach 应打到 handoff 路由')
   for (const key of ['sessionsAttach', 'sessionsAttachBusy', 'sessionsAttached', 'sessionsAttachFailed', 'sessionsAttachNoCwd']) {
-    assert.ok(source.includes(key + ':'), '缺少文案键 ' + key)
+    assert.ok(tailSource.includes(key + ':'), '缺少文案键 ' + key)
   }
 })
 
 test('设置页带数据保险库卡片：文案键、状态接口与备份/校验/恢复入口都在构建产物里', () => {
   for (const key of ['vaultTitle', 'vaultDesc', 'vaultSnapshotNow', 'vaultVerify', 'vaultRestore', 'vaultRestoreConfirm', 'vaultRestored', 'vaultVerifyOk', 'vaultLastRestored']) {
-    assert.ok(source.includes(key + ':'), '缺少文案键 ' + key)
+    assert.ok(tailSource.includes(key + ':'), '缺少文案键 ' + key)
   }
-  assert.ok(source.includes('function VaultCard('), '应有 VaultCard 组件')
-  assert.ok(source.includes("'/api/memory-hub/vault'"), '保险库卡片应打到 vault 路由')
-  assert.ok(source.includes('backupEnabled:'), '体验设置应含 backupEnabled 标签映射')
-  assert.ok(source.includes("act('snapshot')") && source.includes("act('verify')") && source.includes("act('restore')"))
+  assert.ok(tailSource.includes('function VaultCard('), '应有 VaultCard 组件')
+  assert.ok(tailSource.includes("'/api/memory-hub/vault'"), '保险库卡片应打到 vault 路由')
+  assert.ok(tailSource.includes('backupEnabled:'), '体验设置应含 backupEnabled 标签映射')
+  assert.ok(tailSource.includes("act('snapshot')") && tailSource.includes("act('verify')") && tailSource.includes("act('restore')"))
 })
 
 test('轮询到待打开的交接会话时调用 uiWorkspace.openSession 并确认消费', async () => {

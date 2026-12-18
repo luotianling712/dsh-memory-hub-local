@@ -65,10 +65,10 @@ function fakeCtx() {
   return { ctx, tools, listeners, routes, sections, agents }
 }
 
-function mount(overrides = {}) {
+async function mount(overrides = {}) {
   const dirs = tempRoots()
   const { ctx, tools, listeners, routes, sections, agents } = fakeCtx()
-  apply(ctx, {
+  await apply(ctx, {
     memoryDir: dirs.memory,
     notes: { rootDir: dirs.notes },
     recall: { memoryDir: dirs.memory, notesDir: dirs.notes, ...(overrides.recall ?? {}) },
@@ -93,15 +93,15 @@ function countMarkdown(dir) {
   return n
 }
 
-test('入口元数据与依赖合并', () => {
+test('入口元数据与依赖合并', async () => {
   assert.equal(name, 'dsh-memory-hub-local')
   assert.deepEqual([...inject].sort(), ['systemPrompt', 'tools', 'webServer'])
   assert.equal(typeof apply, 'function')
   assert.equal(typeof Config, 'function')
 })
 
-test('三块工具都注册到同一个工具表', () => {
-  const { tools } = mount()
+test('三块工具都注册到同一个工具表', async () => {
+  const { tools } = await mount()
   const names = tools.map((t) => t.name)
   for (const expected of [
     'memory_write', 'memory_read', 'memory_list', 'memory_search', 'memory_delete',
@@ -113,8 +113,8 @@ test('三块工具都注册到同一个工具表', () => {
   }
 })
 
-test('三块副作用都挂上：session/event、systemPrompt 段、笔记路由', () => {
-  const { listeners, sections, routes } = mount()
+test('三块副作用都挂上：session/event、systemPrompt 段、笔记路由', async () => {
+  const { listeners, sections, routes } = await mount()
   assert.equal(listeners.has('session/event'), true, 'recall-check 应订阅 session/event')
   assert.equal(listeners.has('session/disposed'), true)
   assert.ok(sections.length >= 1, '记忆索引应注册 systemPrompt section')
@@ -123,7 +123,7 @@ test('三块副作用都挂上：session/event、systemPrompt 段、笔记路由
 })
 
 test('memory_write 与 note_write 实际落盘到各自目录', async () => {
-  const { notes, memory, tools } = mount()
+  const { notes, memory, tools } = await mount()
   const writeMemory = tools.find((t) => t.name === 'memory_write')
   const writeNote = tools.find((t) => t.name === 'note_write')
   assert.ok(writeMemory && writeNote)
@@ -145,10 +145,10 @@ test('memory_write 与 note_write 实际落盘到各自目录', async () => {
   assert.ok(countMarkdown(notes) >= 1, '笔记目录应出现文件')
 })
 
-test('notes.rootDir 为空时笔记库默认取工作目录下的 notes（此处用临时目录兜底）', () => {
+test('notes.rootDir 为空时笔记库默认取工作目录下的 notes（此处用临时目录兜底）', async () => {
   const { ctx, tools } = fakeCtx()
   const dirs = tempRoots()
-  apply(ctx, {
+  await apply(ctx, {
     memoryDir: dirs.memory,
     notes: { rootDir: dirs.notes },
     recall: { memoryDir: dirs.memory, notesDir: dirs.notes },
@@ -158,8 +158,8 @@ test('notes.rootDir 为空时笔记库默认取工作目录下的 notes（此处
   assert.ok(writeNote, 'note_write 应注册')
 })
 
-test('v0.5.0：modules.* 可停用模块——关闭的模块不注册工具/路由，其余照常、设置路由保留', () => {
-  const { tools, routes } = mount({ modules: { notes: false, recallCheck: false, vault: false } })
+test('v0.5.0：modules.* 可停用模块——关闭的模块不注册工具/路由，其余照常、设置路由保留', async () => {
+  const { tools, routes } = await mount({ modules: { notes: false, recallCheck: false, vault: false } })
   const names = tools.map((t) => t.name)
   assert.equal(names.includes('memory_write'), true, 'auto-memory 默认仍开')
   assert.equal(names.includes('note_write'), false)
@@ -170,17 +170,17 @@ test('v0.5.0：modules.* 可停用模块——关闭的模块不注册工具/路
   assert.equal(routes.some((r) => r.path === '/api/memory-hub/settings'), true, '设置路由始终保留')
 })
 
-test('v0.5.0：modules 默认全开（Config 默认值与未传 modules 的挂载行为）', () => {
+test('v0.5.0：modules 默认全开（Config 默认值与未传 modules 的挂载行为）', async () => {
   const cfg = Config({})
   assert.equal(cfg.modules.autoMemory, true)
   assert.equal(cfg.modules.notes, true)
   assert.equal(cfg.modules.vault, true)
-  const { tools } = mount()
+  const { tools } = await mount()
   assert.ok(tools.some((t) => t.name === 'note_write'))
   assert.ok(tools.some((t) => t.name === 'recall_check'))
 })
 
-test('v0.5.0：版本号规则 n.n.n 落档——package 版本三段、VERSIONING.md 随包且写明三档含义', () => {
+test('v0.5.0：版本号规则 n.n.n 落档——package 版本三段、VERSIONING.md 随包且写明三档含义', async () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/)
   assert.ok(pkg.files.includes('VERSIONING.md'))

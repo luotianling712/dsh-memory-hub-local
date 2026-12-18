@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { apply } from '../index.js'
-import autoMemory from '../packages/auto-memory/lib/auto-memory-host.js'
+import { apply as autoMemory } from '../packages/auto-memory/lib/auto-memory-host.js'
 import { AUTO_MEMORY_SETTING_KEYS, HUB_SETTING_FIELDS, createHubSettings } from 'dsh-memory-hub-core/hub-settings'
 import { readRecallUsage, summarizeRecallUsage } from 'dsh-memory-hub-core/recall-usage'
 
@@ -39,7 +39,7 @@ function fakeCtx(services = {}) {
   return { ctx, tools, listeners, routes }
 }
 
-function mount(overrides = {}, services = {}) {
+async function mount(overrides = {}, services = {}) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-memory-hub-runtime-'))
   const memory = join(root, 'memory')
   const notes = join(root, 'notes')
@@ -50,7 +50,7 @@ function mount(overrides = {}, services = {}) {
   const oldEnv = process.env.DSH_HOME
   process.env.DSH_HOME = dshHome
   const harness = fakeCtx(services)
-  apply(harness.ctx, {
+  await apply(harness.ctx, {
     ...overrides,
     memoryDir: memory,
     notes: { rootDir: notes },
@@ -102,7 +102,7 @@ const NEW_FIELDS = {
 }
 
 test('v0.3.24：新增 5 项运行时设置——默认值/范围/类型校验/持久化/null 恢复默认', async () => {
-  const h = mount()
+  const h = await mount()
   try {
     const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
     const g = await callRoute(route)
@@ -152,7 +152,7 @@ test('v0.3.24：新增 5 项运行时设置——默认值/范围/类型校验/�
 })
 
 test('v2.1.0：旧 profile 显式运行时可调项一次性迁为 hub-settings 覆盖；恢复默认回内置默认', async () => {
-  const h = mount({
+  const h = await mount({
     enableUserScope: false,
     autoSummarizeMaxTokens: 4096,
     recall: { enabled: false, injectReminder: false, dedupe: false },
@@ -182,7 +182,7 @@ test('v2.1.0：旧 profile 显式运行时可调项一次性迁为 hub-settings 
 })
 
 test('v0.3.24：enableUserScope 运行时热生效——关掉立即拒绝 user 作用域写入，打开立即允许', async () => {
-  const h = mount()
+  const h = await mount()
   try {
     const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
     const write = h.tools.find((t) => t.name === 'memory_write')
@@ -208,7 +208,7 @@ test('v0.3.24：enableUserScope 运行时热生效——关掉立即拒绝 user 
 
 test('v2.1.0：autoSummarizeMaxTokens 立即同步到记忆 live 配置（config.get 来源与 hub-settings 一致）', async () => {
   const fetches = []
-  const h = mount({ autoSummarizeMaxTokens: 4096 }, {
+  const h = await mount({ autoSummarizeMaxTokens: 4096 }, {
     connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } },
   })
   try {
@@ -238,7 +238,7 @@ test('v2.1.0：autoSummarizeMaxTokens 立即同步到记忆 live 配置（config
 
 test('v0.3.24：自检三开关运行时生效——recallEnabled 关自动自检、injectReminder 只写报告不注入、dedupe 控制重复提醒', async () => {
   const injected = []
-  const h = mount({}, { agents: { get: () => ({ inject: (message) => injected.push(message) }) } })
+  const h = await mount({}, { agents: { get: () => ({ inject: (message) => injected.push(message) }) } })
   try {
     const cwd = join(h.root, 'proj')
     mkdirSync(cwd, { recursive: true })
@@ -306,7 +306,7 @@ test('v0.3.24：自检三开关运行时生效——recallEnabled 关自动自�
 
 test('v0.5.0：默认只在压缩时自动自检——turn/end 默认不跑不写报告，compaction 仍跑；recallOnTurnEnd 可显式打开每轮', async () => {
   const injected = []
-  const h = mount({}, { agents: { get: () => ({ inject: (message) => injected.push(message) }) } })
+  const h = await mount({}, { agents: { get: () => ({ inject: (message) => injected.push(message) }) } })
   try {
     const cwd = join(h.root, 'proj')
     mkdirSync(cwd, { recursive: true })
@@ -403,7 +403,7 @@ test('v0.3.24：createHubSettings defaults 参数只收合法字段，非法值�
 
 test('v2.1.0：默认基线两端口径一致；autoSummarize 默认关，可显式开启并恢复默认', async () => {
   const fetches = []
-  const h = mount({}, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
+  const h = await mount({}, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
   try {
     const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
     const g = await callRoute(route)
@@ -436,7 +436,7 @@ test('v2.1.0：默认基线两端口径一致；autoSummarize 默认关，可显
 
 test('v0.3.29：profile 显式设置的默认值在所有共享字段上生效并同步到两端', async () => {
   const fetches = []
-  const h = mount({ maxBytes: 8192, autoSummarize: false, minImportance: 6, staleAfterDays: 3, autoSummarizeMaxMemories: 9 }, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
+  const h = await mount({ maxBytes: 8192, autoSummarize: false, minImportance: 6, staleAfterDays: 3, autoSummarizeMaxMemories: 9 }, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
   try {
     const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
     const g = await callRoute(route)
@@ -458,7 +458,7 @@ test('v0.3.29：profile 显式设置的默认值在所有共享字段上生效�
 
 
 test('v0.4.1：备份时间窗设置 backupHourlyHours / backupDailyDays 默认 24/7，可调为 0 关闭，范围校验生效', async () => {
-  const h = mount()
+  const h = await mount()
   try {
     const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
     const g = await callRoute(route)
@@ -478,7 +478,7 @@ test('v0.4.1：备份时间窗设置 backupHourlyHours / backupDailyDays 默认 
   } finally { h.restore() }
 })
 
-test('v0.4.7：auto-memory 共享字段名单只在 hub-settings 定义一次，且每项都有完整规格', () => {
+test('v0.4.7：auto-memory 共享字段名单只在 hub-settings 定义一次，且每项都有完整规格', async () => {
   assert.equal(AUTO_MEMORY_SETTING_KEYS.length, 8)
   assert.equal(new Set(AUTO_MEMORY_SETTING_KEYS).size, 8)
   for (const key of AUTO_MEMORY_SETTING_KEYS) {
@@ -487,14 +487,15 @@ test('v0.4.7：auto-memory 共享字段名单只在 hub-settings 定义一次，
   }
 })
 
-test('v0.4.7：auto-memory 缺少共享设置句柄时拒绝挂载（不再回退旧 settings.json）', () => {
-  assert.throws(() => autoMemory({}, { memoryDir: tmpdir() }), /shared hub settings handle/)
+test('v0.4.7：auto-memory 缺少有效共享设置句柄时拒绝挂载（不再回退旧 settings.json）', async () => {
+  // 不传 hubSettings 时允许复用已预挂的共享句柄（测试 setup/嵌入场景）；显式 null 或非法对象仍拒绝。
+  assert.throws(() => autoMemory({}, { memoryDir: tmpdir(), hubSettings: null }), /shared hub settings handle/)
   assert.throws(() => autoMemory({}, { memoryDir: tmpdir(), hubSettings: {} }), /shared hub settings handle/)
 })
 
 test('v0.4.7：config.get 的 8 个 effective 字段与 hub-settings.values() 全量一致（默认/覆盖/恢复后）', async () => {
   const fetches = []
-  const h = mount({}, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
+  const h = await mount({}, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
   try {
     const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
     const cfgGet = fetches.find((f) => f.path === '/api/auto-memory/config.get')
@@ -520,7 +521,7 @@ test('v0.4.7：config.get 的 8 个 effective 字段与 hub-settings.values() �
 
 test('v0.4.7：挂载后旧 settings.json 不再被读取（没有第二份运行时来源）', async () => {
   const fetches = []
-  const h = mount({}, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
+  const h = await mount({}, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
   try {
     writeFileSync(join(h.memory, 'settings.json'), JSON.stringify({ maxBytes: 1024, minImportance: 1 }))
     const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
@@ -538,7 +539,7 @@ test('v0.4.7：挂载后旧 settings.json 不再被读取（没有第二份运�
 
 test('v0.4.7：auto-memory config.set 经共享句柄校验——非法值整体拒绝、null 恢复默认、未知字段 400', async () => {
   const fetches = []
-  const h = mount({}, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
+  const h = await mount({}, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
   try {
     const cfgGet = fetches.find((f) => f.path === '/api/auto-memory/config.get')
     const cfgSet = fetches.find((f) => f.path === '/api/auto-memory/config.set')
@@ -579,7 +580,7 @@ test('v2.0.1：自动交接阈值触发前先跑一次记忆自检并注入提�
   const prompts = []
   const order = []
   let pressureRatio = 0.1
-  const h = mount(
+  const h = await mount(
     { handoff: { enabled: true, thresholdRatio: 0.3, thresholdTokens: 0, cooldownMs: 600000 } },
     {
       agents: { get: () => ({ inject: (message) => { injected.push(message); order.push('inject') } }) },
@@ -663,7 +664,7 @@ test('v2.1.0：交接前不再自动调用整理 LLM；只有显式开启后的�
     importance: 8,
     body: '手动整理真正运行了一次。',
   }]
-  const h = mount(
+  const h = await mount(
     { handoff: { enabled: true, thresholdRatio: 0.3, thresholdTokens: 0, cooldownMs: 600000 } },
     {
       agents: { get: (id) => (id === 'session-rt04' && agentRef !== undefined ? agentRef : undefined) },

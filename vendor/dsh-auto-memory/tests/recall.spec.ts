@@ -223,7 +223,7 @@ it('直接跨项目召回，正文和历史沿来源项目解析，普通搜索�
     expect(match).toMatchObject({ matches: [{ name: 'guide', status: 'verified', scope: 'cross_project', project: projectKey(a), projectLabel: a }] })
     await expect(search.execute({ ...args, project: 'project-a' }, execution('another-session'))).resolves.toEqual(match)
     const selected = { scope: 'cross_project', project: projectKey(a) }
-    await expect(read.execute({ name: 'guide', scope: 'cross_project' }, execution('owner'))).rejects.toThrow('project ID')
+    await expect(read.execute({ name: 'guide', scope: 'cross_project' }, execution('owner'))).rejects.toThrow('项目 ID')
     const detail = await read.execute({ name: 'guide', ...selected, includeSourceContext: true }, execution('owner'))
     expect(detail).toMatchObject({ project: projectKey(a), referenceProject: a, body: 'migration-token [[details]]',
       sourceContext: { state: 'outside-workspace' }, linked: [{ description: 'reference details' }] })
@@ -243,7 +243,7 @@ it('直接跨项目召回，正文和历史沿来源项目解析，普通搜索�
       linked: [], asOf: { at: '2024-04-02T01:00:00.000Z', validFromMs: previousStart, validUntilMs: previousExpiry },
     })
     expect(old).not.toHaveProperty('expired')
-    await expect(read.execute({ ...asOf, scope: 'project' }, execution('owner'))).rejects.toThrow('requires scope cross_project')
+    await expect(read.execute({ ...asOf, scope: 'project' }, execution('owner'))).rejects.toThrow('scope 为 cross_project')
     await expect(read.execute({ name: 'guide', scope: 'project', at: '2024-04-02T09:00+08:00' }, execution('owner'))).rejects.toThrow('No saved version')
     await expect(read.execute({ name: 'guide', scope: 'project', at: '2024-04-04T09:00+08:00' }, execution('owner')))
       .resolves.toMatchObject({ body: 'receiving workspace notes', linked: [], asOf: { validFromMs: replacementStart } })
@@ -255,9 +255,9 @@ it('直接跨项目召回，正文和历史沿来源项目解析，普通搜索�
     expect((await readSearchExposure(root, a)).rows).toEqual([])
     expect((await store.read('guide', 'project', a))?.reads).toBeUndefined()
     expect((await store.read('guide', 'project', b))?.body).toBe('receiving workspace notes')
-    await expect(search.execute(args, execution('restricted'))).rejects.toThrow('Only this workspace')
-    await expect(read.execute({ name: 'guide', ...selected }, execution('restricted'))).rejects.toThrow('Only this workspace')
-    await expect(read.execute({ name: 'guide', ...selected }, execution('owner', a))).rejects.toThrow('Source project not found')
+    await expect(search.execute(args, execution('restricted'))).rejects.toThrow('只能访问当前工作区')
+    await expect(read.execute({ name: 'guide', ...selected }, execution('restricted'))).rejects.toThrow('只能访问当前工作区')
+    await expect(read.execute({ name: 'guide', ...selected }, execution('owner', a))).rejects.toThrow('找不到该来源项目')
     await expect(ctx.tools.get('memory_delete')!.execute({ name: 'guide', scope: 'cross_project' }, execution('owner'))).rejects.toThrow(/"scope".*project.*user/)
     await expect(ctx.tools.get('memory_write')!.execute({ name: 'guide', description: 'overwrite', type: 'project', body: 'overwrite', scope: 'cross_project' }, execution('owner'))).rejects.toThrow(/"scope".*project.*user/)
     expect((await store.read('guide', 'project', a))?.body).toBe('migration-token [[details]]')
@@ -299,7 +299,7 @@ it('跨项目结果限制条数，优先已验证的同等相关项，并区分�
     const exec = { agent: { session: { id: 'consumer', header: { cwd } } } } as Parameters<typeof search.execute>[1]
     const args = { scope: 'cross_project', query: marker }
     await expect(search.execute({ ...args, project: 'toolkit' }, exec)).rejects.toThrow('More than one project')
-    await expect(search.execute({ ...args, project: oldKey }, exec)).rejects.toThrow('Source project not found')
+    await expect(search.execute({ ...args, project: oldKey }, exec)).rejects.toThrow('找不到该来源项目')
     expect(await search.execute(args, exec)).toMatchObject({ matches: [
       { name: 'same-name', project: projectKey(one), status: 'verified' },
       { name: 'same-name', project: projectKey(two), status: 'candidate' },

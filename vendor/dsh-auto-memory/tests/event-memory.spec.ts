@@ -75,7 +75,7 @@ it('固化独立事件并按日期召回，纠正同一事件且避免重复计�
     })
     await expect(search.execute({ query: '社交媒体休息', occurredFrom: '2026-03-05', occurredThrough: '2026-03-05' }, exec))
       .resolves.toMatchObject({ matches: [expect.objectContaining({ name: march.name })] })
-    await expect(search.execute({ query: '社交媒体休息', occurredFrom: '2026-02-30' }, exec)).rejects.toThrow('date range')
+    await expect(search.execute({ query: '社交媒体休息', occurredFrom: '2026-02-30' }, exec)).rejects.toThrow('YYYY-MM-DD')
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }

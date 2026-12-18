@@ -31,7 +31,7 @@ function fakeCtx(services = {}) {
   return { ctx, tools, routes }
 }
 
-function mount(services = {}) {
+async function mount(services = {}) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-memory-hub-cleanup-'))
   const dshHome = join(root, 'dsh-home')
   mkdirSync(join(dshHome, 'storages'), { recursive: true })
@@ -40,7 +40,7 @@ function mount(services = {}) {
   const oldEnv = process.env.DSH_HOME
   process.env.DSH_HOME = dshHome
   const harness = fakeCtx(services)
-  apply(harness.ctx, {
+  await apply(harness.ctx, {
     memoryDir: join(root, 'memory'),
     notes: { rootDir: join(root, 'notes') },
     recall: { memoryDir: join(root, 'memory'), notesDir: join(root, 'notes') },
@@ -88,7 +88,7 @@ test('扫描候选、记录查看并重校验后调用 manage-session 清理', a
     { header: { id: 'session-live', cwd: 'C:/w', createdAt: OLD, origin: null }, live: true },
     { header: { id: 'session-recent', cwd: 'C:/w', createdAt: OLD, origin: null }, live: false },
   ]
-  const h = mount({
+  const h = await mount({
     sessionQuery: {
       listSessions: async () => sessions,
       readTitleSnapshots: async (ids) => ids.map((sessionId) => ({

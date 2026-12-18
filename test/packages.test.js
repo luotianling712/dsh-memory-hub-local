@@ -221,7 +221,7 @@ test('v2.0.0：整包 modules.* 仍可停用子包（既有 index.test 行为）
   const rootModule = await import('../index.js')
   const dirs = tempRoots()
   const fake = fakeCtx()
-  rootModule.apply(fake.ctx, {
+  await rootModule.apply(fake.ctx, {
     memoryDir: dirs.memory,
     notes: { rootDir: dirs.notes },
     backup: { dir: join(dirs.root, 'vault'), userDataDir: join(dirs.root, 'userdata') },

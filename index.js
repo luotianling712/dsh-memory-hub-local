@@ -23,15 +23,6 @@ import z from '@deepseek-ai/schemastery'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import * as autoMemory from 'dsh-memory-hub-auto-memory'
-import * as notes from 'dsh-memory-hub-notes'
-import * as recallCheck from 'dsh-memory-hub-recall-check'
-import * as autoHandoff from 'dsh-memory-hub-auto-handoff'
-import * as sessionHistory from 'dsh-memory-hub-session-history'
-import * as sessionCleanup from 'dsh-memory-hub-session-cleanup'
-import * as instructions from 'dsh-memory-hub-instructions'
-import * as vaultHost from 'dsh-memory-hub-vault'
-import { resolveUserDataDir } from 'dsh-memory-hub-vault'
 import { HUB_SETTING_FIELDS, HUB_SETTINGS_FILENAME, readHubSettingsMigrations } from 'dsh-memory-hub-core/hub-settings'
 import { readJsonBody, writeJson, isLoopbackRequest } from 'dsh-memory-hub-core/http-guards'
 import { HUB_MODULE_KEYS, acquireHubRuntime, readOwnVersion, resolveMemoryRoot, resolveNotesRoot } from 'dsh-memory-hub-core/runtime'
@@ -152,7 +143,12 @@ function lastConsolidationRun(memoryRootDir) {
  */
 export const inject = ['tools', 'systemPrompt', 'webServer']
 
-export function apply(ctx, config = {}) {
+/**
+ * v2.1.1 收尾：按需动态加载——只为 `modules.*` 启用的子包调用 `import()`，且各子包并行加载；
+ * 关闭的模块连实现代码都不进入内存。设置/状态路由在任何 await 之前同步注册，保证秒开可读。
+ * Cordis 的 effect/apply 原生等待返回的 Promise（fiber 启动屏障），所以注册与清理顺序与同步挂载一致。
+ */
+export async function apply(ctx, config = {}) {
   const pluginVersion = readOwnVersion(import.meta.url)
   const memoryConfig = {
     memoryDir: typeof config.memoryDir === 'string' && config.memoryDir.trim() !== '' ? config.memoryDir.trim() : undefined,
@@ -188,47 +184,50 @@ export function apply(ctx, config = {}) {
   })
   const hubSettings = runtime.settings
 
-  // 数据保险库：自动快照到安装目录/$DSH_HOME 之外，启动时发现记忆库被清空会自动恢复。
-  const vaultConfig = {
-    memoryDir: runtime.memoryRootDir,
-    notesDir: runtime.notesRootDir,
-    dshHome: resolveDshHome(),
-    vaultDir: typeof config.backup?.dir === 'string' ? config.backup.dir.trim() : '',
-    userDataDir: resolveUserDataDir(config.backup?.userDataDir),
-    full: config.backup?.full === true,
-    pluginVersion: runtime.pluginVersion,
-    hubSettings,
-    logger: ctx.logger,
-    embeddedInHub: true,
-  }
-
-  // 逐子包挂载 + 故障隔离：任一模块被 profile 的 modules.* 关掉就跳过（不加载实现、不注册它的工具/路由/监听）；
-  // 注册抛错只影响自己，不阻断其余模块。设置/状态路由始终保留。
+  // 逐子包挂载状态（status 路由只读）：
+  // 未启用 → 压根不调用 loader；启用 → loader 动态 import，apply 成功才算 loaded。
   const moduleStates = {}
   const moduleEnabled = (key) => config.modules?.[key] !== false
-  const mountModule = (label, mount, enabled = true) => {
-    const state = { enabled: enabled !== false, loaded: false, error: null }
+  const beginModule = (label, enabled) => {
+    const state = { enabled: enabled !== false, loaded: false, error: null, loadMs: 0 }
     moduleStates[label] = state
+    return state
+  }
+  const failModule = (label, state, error) => {
+    state.error = error instanceof Error ? error.message : String(error)
+    console.warn(`[dsh-memory-hub-local] ${label} 挂载失败，其余模块继续：`, error)
+  }
+  const mountSync = (label, mount, enabled = true) => {
+    const state = beginModule(label, enabled)
     if (enabled === false) return
+    const started = Date.now()
     try {
       mount()
       state.loaded = true
     } catch (error) {
-      state.error = error instanceof Error ? error.message : String(error)
-      console.warn(`[dsh-memory-hub-local] ${label} 挂载失败，其余模块继续：`, error)
+      failModule(label, state, error)
+    } finally {
+      state.loadMs = Date.now() - started
     }
   }
-  mountModule('auto-memory', () => autoMemory.apply(ctx, { ...memoryConfig, hubSettings, hubRuntime: runtime, embeddedInHub: true }), moduleEnabled('autoMemory'))
-  mountModule('notes', () => notes.apply(ctx, { ...notesConfig, embeddedInHub: true }), moduleEnabled('notes'))
-  mountModule('recall-check', () => recallCheck.apply(ctx, { ...recallConfig, hubSettings, hubRuntime: runtime, embeddedInHub: true }), moduleEnabled('recallCheck'))
-  mountModule('auto-handoff', () => autoHandoff.apply(ctx, { hubRuntime: runtime, hubSettings, embeddedInHub: true }), moduleEnabled('autoHandoff'))
-  mountModule('session-history', () => sessionHistory.apply(ctx, { hubSettings, embeddedInHub: true }), moduleEnabled('sessionHistory'))
-  mountModule('session-cleanup', () => sessionCleanup.apply(ctx, { hubSettings, embeddedInHub: true }), moduleEnabled('sessionCleanup'))
-  mountModule('instructions', () => instructions.apply(ctx), moduleEnabled('instructions'))
-  mountModule('vault', () => vaultHost.apply(ctx, { ...vaultConfig, embeddedInHub: true }), moduleEnabled('vault'))
+  const mountAsync = async (label, loader, enabled = true) => {
+    const state = beginModule(label, enabled)
+    if (enabled === false) return
+    const started = Date.now()
+    try {
+      const mod = await loader()
+      if (!mod || typeof mod.apply !== 'function') throw new Error('子包缺少 apply 导出')
+      await mod.apply(ctx)
+      state.loaded = true
+    } catch (error) {
+      failModule(label, state, error)
+    } finally {
+      state.loadMs = Date.now() - started
+    }
+  }
 
-  // 设置读写路由：GET 返回 values/overrides/defaults/sources + fields；POST { patch } 只写 patch 的 key（null = 恢复默认）。
-  mountModule('settings', () => {
+  // 设置读写路由（同步注册）：GET 返回 values/overrides/defaults/sources + fields；POST { patch } 只写 patch 的 key（null = 恢复默认）。
+  mountSync('settings', () => {
     const handler = (req, res) => {
       void (async () => {
         try {
@@ -257,8 +256,8 @@ export function apply(ctx, config = {}) {
     )
   })
 
-  // v2.1.0：只读状态诊断入口——模块是否真的挂上、设置来源统计、最近一次交接/自检/整理活动。
-  mountModule('status', () => {
+  // 只读状态诊断入口（同步注册）——模块是否真的挂上、加载耗时、设置来源统计、最近一次交接/自检/整理活动。
+  mountSync('status', () => {
     const handler = (req, res) => {
       try {
         if (!isLoopbackRequest(req)) return writeJson(res, 403, { ok: false, error: 'loopback only' })
@@ -275,13 +274,14 @@ export function apply(ctx, config = {}) {
           sessionHistory: 'session-history', sessionCleanup: 'session-cleanup', instructions: 'instructions', vault: 'vault',
         }
         for (const key of HUB_MODULE_KEYS) {
-          const state = moduleStates[labels[key]] ?? { enabled: false, loaded: false, error: null }
-          modules[key] = { enabled: state.enabled, loaded: state.loaded, ...(state.error ? { error: state.error } : {}) }
+          const state = moduleStates[labels[key]] ?? { enabled: false, loaded: false, error: null, loadMs: 0 }
+          modules[key] = { enabled: state.enabled, loaded: state.loaded, ...(state.error ? { error: state.error } : {}), loadMs: state.loadMs }
         }
         const status = {
           ok: true,
           plugin: name,
           version: pluginVersion,
+          moduleLoading: 'dynamic-per-enabled',
           memoryRootDir: runtime.memoryRootDir,
           notesRootDir: runtime.notesRootDir,
           modules,
@@ -324,4 +324,53 @@ export function apply(ctx, config = {}) {
       'dsh-memory-hub: status route',
     )
   })
+
+  // 只动态 import 启用的子包；所有 loader 并行。autoMemory 总是第一个注册（其它模块的 token 预算/设置读取不依赖它自己）。
+  await Promise.all([
+    mountAsync('auto-memory', async () => {
+      const autoMemory = await import('dsh-memory-hub-auto-memory')
+      return { apply: () => autoMemory.apply(ctx, { ...memoryConfig, hubSettings, hubRuntime: runtime, embeddedInHub: true }) }
+    }, moduleEnabled('autoMemory')),
+    mountAsync('notes', async () => {
+      const notes = await import('dsh-memory-hub-notes')
+      return { apply: () => notes.apply(ctx, { ...notesConfig, embeddedInHub: true }) }
+    }, moduleEnabled('notes')),
+    mountAsync('recall-check', async () => {
+      const recallCheck = await import('dsh-memory-hub-recall-check')
+      return { apply: () => recallCheck.apply(ctx, { ...recallConfig, hubSettings, hubRuntime: runtime, embeddedInHub: true }) }
+    }, moduleEnabled('recallCheck')),
+    mountAsync('auto-handoff', async () => {
+      const autoHandoff = await import('dsh-memory-hub-auto-handoff')
+      return { apply: () => autoHandoff.apply(ctx, { hubRuntime: runtime, hubSettings, embeddedInHub: true }) }
+    }, moduleEnabled('autoHandoff')),
+    mountAsync('session-history', async () => {
+      const sessionHistory = await import('dsh-memory-hub-session-history')
+      return { apply: () => sessionHistory.apply(ctx, { hubSettings, embeddedInHub: true }) }
+    }, moduleEnabled('sessionHistory')),
+    mountAsync('session-cleanup', async () => {
+      const sessionCleanup = await import('dsh-memory-hub-session-cleanup')
+      return { apply: () => sessionCleanup.apply(ctx, { hubSettings, embeddedInHub: true }) }
+    }, moduleEnabled('sessionCleanup')),
+    mountAsync('instructions', async () => {
+      const instructions = await import('dsh-memory-hub-instructions')
+      return { apply: () => instructions.apply(ctx) }
+    }, moduleEnabled('instructions')),
+    mountAsync('vault', async () => {
+      // 保险库（含 resolveUserDataDir）也只在启用时才加载；关闭保险库时不解析/不备份任何用户目录。
+      const vaultHost = await import('dsh-memory-hub-vault')
+      const vaultConfig = {
+        memoryDir: runtime.memoryRootDir,
+        notesDir: runtime.notesRootDir,
+        dshHome: resolveDshHome(),
+        vaultDir: typeof config.backup?.dir === 'string' ? config.backup.dir.trim() : '',
+        userDataDir: vaultHost.resolveUserDataDir(config.backup?.userDataDir),
+        full: config.backup?.full === true,
+        pluginVersion: runtime.pluginVersion,
+        hubSettings,
+        logger: ctx.logger,
+        embeddedInHub: true,
+      }
+      return { apply: () => vaultHost.apply(ctx, vaultConfig) }
+    }, moduleEnabled('vault')),
+  ])
 }

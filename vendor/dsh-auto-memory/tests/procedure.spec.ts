@@ -74,7 +74,7 @@ it('approves the exact reviewed text through Web and gates every Agent recall pa
 
     await expect(call('memory_write', { ...draft, procedure: true, body: 'Incomplete draft' })).rejects.toThrow('Preconditions')
     await expect(store.write({ ...draft, type: 'feedback', procedure: true, status: 'verified' }, 'project', workspace))
-      .rejects.toThrow('reviewed as saved')
+      .rejects.toThrow('按保存状态审核')
     expect(await stored()).toBeNull()
     await expect(call('memory_write', { ...draft, procedure: true })).resolves.toMatchObject({ procedurePendingReview: true })
     expect(await stored()).toMatchObject({ procedure: true, status: 'candidate' })
@@ -85,7 +85,7 @@ it('approves the exact reviewed text through Web and gates every Agent recall pa
     await expect(search()).resolves.toMatchObject({ matches: [] })
     await expect(search(true)).resolves.toMatchObject({ matches: [] })
     await expect(call('memory_list', {})).resolves.toMatchObject({ memories: [] })
-    await expect(call('memory_read', { name })).rejects.toThrow('not available for reuse')
+    await expect(call('memory_read', { name })).rejects.toThrow('不可复用')
     expect(store.readIndexSync('project', workspace)).toBeNull()
     expect(trustedForExport((await store.list('project', workspace)))).toEqual([])
 
@@ -108,7 +108,7 @@ it('approves the exact reviewed text through Web and gates every Agent recall pa
     await store.write({ ...draft, type: 'feedback', body: changed, validUntil: 0 }, 'project', workspace)
     await expect(call('memory_write', { ...draft, body: steps })).resolves.toMatchObject({ procedurePendingReview: true })
     expect(await stored()).toMatchObject({ procedure: true, status: 'candidate' })
-    await expect(call('memory_read', { name })).rejects.toThrow('not available for reuse')
+    await expect(call('memory_read', { name })).rejects.toThrow('不可复用')
   } finally {
     await Promise.allSettled(touch.mock.results.map(result => result.value))
     await ctx.fiber.dispose()

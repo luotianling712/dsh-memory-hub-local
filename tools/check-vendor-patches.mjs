@@ -34,14 +34,17 @@ const checks = [
     'expandHomePath',
   ]],
   ['index.js', [
-    "mountModule('settings'",
+    "mountSync('settings'",
+    'export async function apply',
     'acquireHubRuntime',
     'authoritativeDefaults: true',
     'embeddedInHub: true',
     'legacyProfileRuntimeDefaults',
     '/api/memory-hub/status',
     'hubSettings.snapshot()',
-    "import * as autoMemory from 'dsh-memory-hub-auto-memory'",
+    "import('dsh-memory-hub-auto-memory')",
+    "import('dsh-memory-hub-vault')",
+    "moduleLoading: 'dynamic-per-enabled'",
   ]],
   ['packages/core/lib/runtime.js', [
     'export function acquireHubRuntime',
@@ -59,19 +62,17 @@ const checks = [
     'export function migrateHubSettings',
     'sources: ()',
   ]],
-  ['client.js', [
-    "const tabs = [\n\t\t\t[\"library\", \"libraryTab\"],\n\t\t\t[\"activity\", \"activityTab\"],\n\t\t\t[\"maintenance\", \"maintenanceTab\"],\n\t\t\t[\"settings\", \"settingsTitle\"]\n\t\t];",
-    'renderHubPrefs ? renderHubPrefs() : null',
+  // v2.2.0：client.js 是 rolldown 压缩产物，源码结构守门改为检查可读构建输入 client-hub-tail.js。
+  ['tools/client-hub-tail.js', [
     "prefsTitle: '记忆中枢设置'",
     "prefsImportSources",
     'prefsEnableUserScope',
     'prefsRecallEnabled',
     'recallEnabled',
-    'const [showSettings, setShowSettings] = useState(false)',
-    "page.settings",
     'vaultDirSave',
     'vaultDirSourceDefault',
   ]],
+  ['client.js', ['__ModuleLoader__', 'dsh-memory-hub-local']],
 ]
 
 // v1.0.0：上游源码树已 vendored，补丁的上游侧锚点直接检查 vendor 源（升级上游时先看这些）。
@@ -80,7 +81,7 @@ const sourceChecks = [
   ['vendor/dsh-auto-memory/src/tools.ts', ['recordRecallWrite', '正文超过 ${limits.bodyChars} 字符', 'snapshots']],
   ['vendor/dsh-auto-memory/src/memory-api.ts', ['allSources[field]', 'hub.sources']],
   ['vendor/dsh-auto-memory/src/client/MemoryPage.tsx', ['renderHubPrefs']],
-  ['vendor/dsh-auto-memory/src/index.ts', ['memory_consolidate', "consolidateNow(agent, 'manual')", 'v2.1.0（复盘 P0-2）']],
+  ['vendor/dsh-auto-memory/src/index.ts', ['export const name =', "export const inject = ['tools', 'systemPrompt']", 'memory_consolidate', "consolidateNow(agent, 'manual')", 'v2.1.0（复盘 P0-2）', "when: ({ agent }) => sessionMode(agent.session) !== 'off'"]],
   ['vendor/dsh-auto-memory/src/consolidate.ts', ['consolidateNow', 'runForAgent', 'trigger', "ctx.on('agent/disposed', ({ agent }) => { runForAgent(agent) })"]],
   ['vendor/dsh-note/client.js', ['showSettings', "page.settings", 'SettingsPanel']],
 ]

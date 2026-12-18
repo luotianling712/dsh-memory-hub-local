@@ -18,7 +18,7 @@
 import { execSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const root = join(here, '..')
@@ -79,6 +79,18 @@ const ntBody = note.slice(ntFrom, ntTo)
 const out = HEAD + amBody + BETWEEN + ntBody + '\n' + tail
 writeFileSync(OUT, out, 'utf8')
 console.log('wrote', OUT, 'bytes:', Buffer.byteLength(out, 'utf8'), '| amBody:', amBody.length, 'ntBody:', ntBody.length)
+// v2.2.0：单包只能声明一个立即加载的 client.js；不拆包的前提下，用 vendor 已安装的 rolldown
+// 对整份生成物做一次生产压缩（保留 window.__ModuleLoader__.load 外壳与所有字符串/文案）。
+// 可读源仍在 tools/client-hub-tail.js / vendor/*\/src；不要把压缩后的产物当源码手改。
+if (process.env.SKIP_CLIENT_MINIFY !== '1') {
+  const { rolldown } = await import(pathToFileURL(join(AM_DIR, 'node_modules', 'rolldown', 'dist', 'index.mjs')).href)
+  const bundle = await rolldown({ input: OUT, platform: 'browser', treeshake: false })
+  const { output } = await bundle.generate({ format: 'iife', minify: true })
+  const minified = output[0].code
+  if (typeof minified !== 'string' || !minified.includes('__ModuleLoader__')) throw new Error('client.js 压缩产物异常：缺少 __ModuleLoader__ 外壳')
+  writeFileSync(OUT, minified, 'utf8')
+  console.log('minified', OUT, 'bytes:', Buffer.byteLength(minified, 'utf8'), '(from', Buffer.byteLength(out, 'utf8'), ')')
+}
 // v2.0.0：宿主实现移到独立包 packages/auto-memory；共享助手改由 dsh-memory-hub-core 提供。
 const hostOut = join(root, 'packages', 'auto-memory', 'lib', 'auto-memory-host.js')
 let host = readFileSync(join(AM_DIR, 'lib', 'index.js'), 'utf8')

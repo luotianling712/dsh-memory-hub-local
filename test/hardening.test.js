@@ -32,7 +32,7 @@ function fakeCtx(services = {}) {
   return { ctx, tools, routes }
 }
 
-function mount(services = {}) {
+async function mount(services = {}) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-memory-hub-hardening-'))
   const dshHome = join(root, 'dsh-home')
   mkdirSync(join(dshHome, 'storages'), { recursive: true })
@@ -41,7 +41,7 @@ function mount(services = {}) {
   const oldEnv = process.env.DSH_HOME
   process.env.DSH_HOME = dshHome
   const harness = fakeCtx(services)
-  apply(harness.ctx, {
+  await apply(harness.ctx, {
     memoryDir: join(root, 'memory'),
     notes: { rootDir: join(root, 'notes') },
     recall: { memoryDir: join(root, 'memory'), notesDir: join(root, 'notes') },
@@ -116,7 +116,7 @@ function sessionQueryFor(sessions) {
 
 test('收藏文件损坏时清理扫描 fail-closed：GET/POST 都报错且不调用 purge', async () => {
   const sessions = [{ header: { id: 'session-old', cwd: 'C:/w', createdAt: OLD, origin: null }, live: false }]
-  const h = mount({ sessionQuery: sessionQueryFor(sessions) })
+  const h = await mount({ sessionQuery: sessionQueryFor(sessions) })
   const originalFetch = globalThis.fetch
   let called = false
   globalThis.fetch = async () => { called = true; throw new Error('must not be called') }
@@ -142,7 +142,7 @@ test('收藏文件损坏时清理扫描 fail-closed：GET/POST 都报错且不�
 
 test('查看记录文件损坏时清理 fail-closed，且上报查看不会把损坏文件覆盖成空表', async () => {
   const sessions = [{ header: { id: 'session-old', cwd: 'C:/w', createdAt: OLD, origin: null }, live: false }]
-  const h = mount({ sessionQuery: sessionQueryFor(sessions) })
+  const h = await mount({ sessionQuery: sessionQueryFor(sessions) })
   try {
     makeSessionDir(h.dshHome, 'session-old', OLD)
     const viewFile = join(h.dshHome, 'storages', 'dsh-memory-hub-session-views.json')
@@ -167,7 +167,7 @@ test('会话活动时间递归统计子目录：子目录里有新文件就不�
     { header: { id: 'session-nested-active', cwd: 'C:/w', createdAt: OLD, origin: null }, live: false },
     { header: { id: 'session-really-old', cwd: 'C:/w', createdAt: OLD, origin: null }, live: false },
   ]
-  const h = mount({ sessionQuery: sessionQueryFor(sessions) })
+  const h = await mount({ sessionQuery: sessionQueryFor(sessions) })
   try {
     makeSessionDir(h.dshHome, 'session-nested-active', OLD)
     const nested = join(h.dshHome, 'sessions', '--C-w--', 'session-nested-active', 'sub')
@@ -189,7 +189,7 @@ test('会话活动时间递归统计子目录：子目录里有新文件就不�
 })
 
 test('memory_write 超长字段显式报错且不落盘（不再静默截断）', async () => {
-  const h = mount()
+  const h = await mount()
   try {
     const write = h.tools.find((t) => t.name === 'memory_write')
     const exec = { agent: { session: { id: 'sess', header: { cwd: h.root } } } }
@@ -209,7 +209,7 @@ test('memory_write 超长字段显式报错且不落盘（不再静默截断）'
 })
 
 test('memory_write 同名覆盖前保存旧正文快照，memory_read includeHistory 能看到快照', async () => {
-  const h = mount()
+  const h = await mount()
   try {
     const write = h.tools.find((t) => t.name === 'memory_write')
     const read = h.tools.find((t) => t.name === 'memory_read')
@@ -239,7 +239,7 @@ test('memory_write 同名覆盖前保存旧正文快照，memory_read includeHis
 })
 
 test('体验设置路由：GET 返回默认值与范围，POST 保存、非法值 400、null 恢复默认', async () => {
-  const h = mount()
+  const h = await mount()
   try {
     const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
     const get1 = await callRoute(route)
@@ -272,7 +272,7 @@ test('体验设置路由：GET 返回默认值与范围，POST 保存、非法�
 })
 
 test('体验设置改写入上限后 memory_write 立即按新上限校验；snapshotLimit=0 不保存旧版快照', async () => {
-  const h = mount()
+  const h = await mount()
   try {
     const settings = h.routes.find((r) => r.path === '/api/memory-hub/settings')
     const write = h.tools.find((t) => t.name === 'memory_write')
@@ -294,7 +294,7 @@ test('体验设置改写入上限后 memory_write 立即按新上限校验；sna
 
 test('体验设置 cleanupDays 作为清理默认天数（不传 days 时生效）', async () => {
   const sessions = [{ header: { id: 'session-2d', cwd: 'C:/w', createdAt: OLD, origin: null }, live: false }]
-  const h = mount({ sessionQuery: sessionQueryFor(sessions) })
+  const h = await mount({ sessionQuery: sessionQueryFor(sessions) })
   try {
     makeSessionDir(h.dshHome, 'session-2d', Date.now() - 2 * 24 * 60 * 60 * 1000)
     const settings = h.routes.find((r) => r.path === '/api/memory-hub/settings')
@@ -318,7 +318,7 @@ test('体验设置 cleanupDays 作为清理默认天数（不传 days 时生效�
 })
 
 test('memory_delete 后对应 .history 快照目录被清理（无孤儿堆积）', async () => {
-  const h = mount()
+  const h = await mount()
   try {
     const write = h.tools.find((t) => t.name === 'memory_write')
     const del = h.tools.find((t) => t.name === 'memory_delete')
@@ -335,7 +335,7 @@ test('memory_delete 后对应 .history 快照目录被清理（无孤儿堆积�
   }
 })
 
-test('旧版 memory/settings.json 迁移进 hub-settings.json 并改名留档（含 0.3.24 新增的 enableUserScope / autoSummarizeMaxTokens）', () => {
+test('旧版 memory/settings.json 迁移进 hub-settings.json 并改名留档（含 0.3.24 新增的 enableUserScope / autoSummarizeMaxTokens）', async () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-memory-hub-migrate-'))
   const dshHome = join(root, 'dsh-home')
   const memoryDir = join(root, 'memory')
@@ -356,7 +356,7 @@ test('旧版 memory/settings.json 迁移进 hub-settings.json 并改名留档（
   process.env.DSH_HOME = dshHome
   try {
     const h = fakeCtx()
-    apply(h.ctx, { memoryDir, notes: { rootDir: notesDir }, backup: { dir: join(root, 'vault'), userDataDir: join(root, 'userdata') } })
+    await apply(h.ctx, { memoryDir, notes: { rootDir: notesDir }, backup: { dir: join(root, 'vault'), userDataDir: join(root, 'userdata') } })
     const hub = JSON.parse(readFileSync(join(memoryDir, 'hub-settings.json'), 'utf8'))
     assert.equal(hub.minImportance, 2)
     assert.equal(hub.autoSummarize, true)
@@ -375,7 +375,7 @@ test('旧版 memory/settings.json 迁移进 hub-settings.json 并改名留档（
 
 test('记忆模块的 config.get/config.set 与 hub 设置同源：共享设置写入后记忆 live 配置立即更新', async () => {
   const fetches = []
-  const h = mount({
+  const h = await mount({
     connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } },
   })
   try {

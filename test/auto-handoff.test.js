@@ -15,7 +15,7 @@ function tempRoots() {
   return { root, memory, notes }
 }
 
-function harness({ pressure = null, tokenMeter = null, registry = null, failPrompt = false } = {}) {
+async function harness({ pressure = null, tokenMeter = null, registry = null, failPrompt = false } = {}) {
   const dirs = tempRoots()
   const tools = []
   const listeners = new Map()
@@ -54,7 +54,7 @@ function harness({ pressure = null, tokenMeter = null, registry = null, failProm
     webServer: { register: (route) => { routes.push(route); return () => {} } },
     logger: { warn: () => {}, info: () => {}, error: () => {}, debug: () => {} },
   }
-  apply(ctx, {
+  await apply(ctx, {
     memoryDir: dirs.memory,
     notes: { rootDir: dirs.notes },
     recall: { memoryDir: dirs.memory, notesDir: dirs.notes },
@@ -100,7 +100,7 @@ function callRoute(route, { method = 'GET', body, headers = {} } = {}) {
 }
 
 test('上下文压力达到阈值时向当前会话注入交接指令', async () => {
-  const h = harness({ pressure: { pressureTokens: 60, contextWindow: 100 } })
+  const h = await harness({ pressure: { pressureTokens: 60, contextWindow: 100 } })
   const session = { id: 'session-old', header: { cwd: h.root } }
   emitTurnEnd(h, session)
   await waitFor(() => h.prompts.length === 1)
@@ -110,14 +110,14 @@ test('上下文压力达到阈值时向当前会话注入交接指令', async ()
 })
 
 test('上下文压力未到阈值时不触发交接', async () => {
-  const h = harness({ pressure: { pressureTokens: 30, contextWindow: 100 } })
+  const h = await harness({ pressure: { pressureTokens: 30, contextWindow: 100 } })
   emitTurnEnd(h, { id: 'session-low', header: { cwd: h.root } })
   await new Promise((resolve) => setTimeout(resolve, 30))
   assert.equal(h.prompts.length, 0)
 })
 
 test('handoff_now 保存交接单、创建新会话并暴露待打开状态', async () => {
-  const h = harness()
+  const h = await harness()
   const tool = h.tools.find((t) => t.name === 'handoff_now')
   assert.ok(tool, '应注册 handoff_now')
   const session = { id: 'session-old-1234', header: { cwd: h.root } }
@@ -156,7 +156,7 @@ test('handoff_now 保存交接单、创建新会话并暴露待打开状态', as
 })
 
 test('已交接的旧会话不会再次被提醒', async () => {
-  const h = harness({ pressure: { pressureTokens: 90, contextWindow: 100 } })
+  const h = await harness({ pressure: { pressureTokens: 90, contextWindow: 100 } })
   const tool = h.tools.find((t) => t.name === 'handoff_now')
   const session = { id: 'session-old-done', header: { cwd: h.root } }
   await tool.execute({ content: '# 交接单' }, { agent: { session } })
@@ -167,7 +167,7 @@ test('已交接的旧会话不会再次被提醒', async () => {
 })
 
 test('handoff 设置可通过路由读取、修改、重置并立即生效', async () => {
-  const h = harness()
+  const h = await harness()
   const route = h.routes.find((r) => r.path === '/api/memory-hub/handoff')
   assert.ok(route)
   const initial = callRoute(route)
@@ -219,7 +219,7 @@ test('handoff 设置可通过路由读取、修改、重置并立即生效', asy
 })
 
 test('handoff 路由 full 视图返回当前交接单与历史', async () => {
-  const h = harness()
+  const h = await harness()
   const dir = join(h.root, 'projects', 'session-handoff')
   mkdirSync(join(dir, 'history'), { recursive: true })
   writeFileSync(join(dir, 'current.md'), '# 当前交接单\n', 'utf8')
@@ -244,7 +244,7 @@ test('handoff 路由 full 视图返回当前交接单与历史', async () => {
 })
 
 test('handoff_now 首条提示注入失败时仍登记待打开会话，不产生孤儿', async () => {
-  const h = harness({ failPrompt: true })
+  const h = await harness({ failPrompt: true })
   const tool = h.tools.find((t) => t.name === 'handoff_now')
   const session = { id: 'session-old-promptfail', header: { cwd: h.root } }
   const result = await tool.execute({ content: '# 交接单' }, { agent: { session } })
@@ -258,7 +258,7 @@ test('handoff_now 首条提示注入失败时仍登记待打开会话，不产�
 })
 
 test('新会话创建成功后 prompt 失败也会触发界面切换', async () => {
-  const h = harness({ failPrompt: true })
+  const h = await harness({ failPrompt: true })
   const tool = h.tools.find((t) => t.name === 'handoff_now')
   const session = { id: 'session-old-fail2', header: { cwd: h.root } }
   await tool.execute({ content: '# 交接单' }, { agent: { session } })
@@ -269,7 +269,7 @@ test('新会话创建成功后 prompt 失败也会触发界面切换', async () 
 })
 
 test('handoff 路由拒绝跨站请求', async () => {
-  const h = harness()
+  const h = await harness()
   const route = h.routes.find((r) => r.path === '/api/memory-hub/handoff')
   const req = {
     method: 'GET',
@@ -293,7 +293,7 @@ test('handoff_now 带上 cwd 所属工作区与 agent preset', async () => {
       return { id: 'ws-1', title: 'demo-workspace' }
     },
   }
-  const h = harness({ registry })
+  const h = await harness({ registry })
   const tool = h.tools.find((t) => t.name === 'handoff_now')
   const session = { id: 'session-ws', header: { cwd: h.root, agentPreset: 'desktop' } }
   const result = await tool.execute({ content: '# 交接单\n\n## 任务\n- 工作区' }, { agent: { session } })
@@ -312,7 +312,7 @@ test('工作区解析失败时降级为只传 cwd', async () => {
       throw new Error('realpath failed')
     },
   }
-  const h = harness({ registry })
+  const h = await harness({ registry })
   const tool = h.tools.find((t) => t.name === 'handoff_now')
   const session = { id: 'session-nost', header: { cwd: h.root } }
   const result = await tool.execute({ content: '# 交接单' }, { agent: { session } })
@@ -324,7 +324,7 @@ test('工作区解析失败时降级为只传 cwd', async () => {
 })
 
 test('工作区服务缺失时同样不传 workspaceId', async () => {
-  const h = harness()
+  const h = await harness()
   const tool = h.tools.find((t) => t.name === 'handoff_now')
   const session = { id: 'session-no-svc', header: { cwd: h.root } }
   await tool.execute({ content: '# 交接单' }, { agent: { session } })
@@ -341,7 +341,7 @@ test('attach 路由把未分组的历史会话挂回工作区', async () => {
       attachSession: async (id) => { attached.push(id) },
     }),
   }
-  const h = harness({ registry })
+  const h = await harness({ registry })
   const route = h.routes.find((r) => r.path === '/api/memory-hub/handoff')
   const ok = callRoute(route, {
     method: 'POST',
@@ -372,7 +372,7 @@ test('attach 遇到 header cwd 不匹配时把宿主错误原样返回', async (
       attachSession: async () => { throw new Error('its cwd resolves to X:\\elsewhere') },
     }),
   }
-  const h = harness({ registry })
+  const h = await harness({ registry })
   const route = h.routes.find((r) => r.path === '/api/memory-hub/handoff')
   const bad = callRoute(route, {
     method: 'POST',
