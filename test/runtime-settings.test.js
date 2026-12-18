@@ -73,11 +73,11 @@ async function waitFor(predicate, timeoutMs = 2000) {
   return undefined
 }
 
-async function callRoute(route, { method = 'GET', url, body } = {}) {
+async function callRoute(route, { method = 'GET', url, body, contentType } = {}) {
   const req = {
     method,
     url: url ?? route.path,
-    headers: { host: '127.0.0.1:11878' },
+    headers: { host: '127.0.0.1:11878', ...(contentType ? { 'content-type': contentType } : {}) },
     socket: { remoteAddress: '127.0.0.1' },
   }
   if (body !== undefined) {
@@ -559,6 +559,81 @@ test('v0.4.7：auto-memory config.set 经共享句柄校验——非法值整体
     assert.equal(r.status, 200)
     assert.equal((await r.json()).overrides.minImportance, undefined)
     assert.equal((await read()).effective.minImportance, HUB_SETTING_FIELDS.minImportance.default)
+  } finally {
+    h.restore()
+  }
+})
+
+test('v2.0.1：自动交接阈值触发前先跑一次记忆自检并注入提醒，再发交接提醒（recallOnTurnEnd 默认关也能触发）', async () => {
+  const injected = []
+  const prompts = []
+  const order = []
+  let pressureRatio = 0.1
+  const h = mount(
+    { handoff: { enabled: true, thresholdRatio: 0.3, thresholdTokens: 0, cooldownMs: 600000 } },
+    {
+      agents: { get: () => ({ inject: (message) => { injected.push(message); order.push('inject') } }) },
+      tokenMeter: { contextPressure: () => ({ pressureTokens: Math.round(pressureRatio * 1000), contextWindow: 1000 }) },
+      sessionController: { prompt: async (req) => { prompts.push(req); order.push('prompt') } },
+    },
+  )
+  try {
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = [{
+      type: 'assistant/message',
+      seq: 1,
+      time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '这套取数流程必须走 `frobnicateWidget(42)`，否则会漏项。' }] } },
+    }]
+    const session = { id: 'session-rt03', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emitTurnEnd = () => {
+      for (const listener of listeners) listener(session, { type: 'turn/end', seq: 9, time: Date.now(), data: { turn: 1 } })
+    }
+    const reportFile = join(h.dshHome, 'storages', 'dsh-recall-check', 'reports', 'session-rt03.md')
+    const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+    const g = await callRoute(route)
+    assert.equal(g.body.values.recallOnTurnEnd, false, '每轮结束自检默认仍应为关')
+
+    // 压力未到交接阈值：不触发交接提醒，也不触发自检
+    emitTurnEnd()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(prompts.length, 0)
+    assert.equal(injected.length, 0)
+    assert.equal(existsSync(reportFile), false)
+
+    // 压力到交接阈值：先自检并注入提醒（handoff 原因），再发自动交接提醒
+    pressureRatio = 0.9
+    emitTurnEnd()
+    const first = await waitFor(() => injected.length > 0 && prompts.length > 0)
+    assert.ok(first, '达到交接阈值应同时产生自检提醒与自动交接提醒')
+    const reminder = injected.find((item) => String(item?.content?.[0]?.text ?? '').includes('frobnicateWidget'))
+    assert.ok(reminder, '交接前自检应注入未记录候选的提醒')
+    assert.match(String(reminder.content[0].text), /即将自动交接/)
+    assert.match(String(reminder.content[0].text), /旧会话归档后/)
+    assert.match(String(reminder.source?.kind ?? ''), /dsh-recall-check/)
+    assert.equal(existsSync(reportFile), true, '交接前自检应写报告')
+    const nudge = prompts[0]
+    assert.match(String(nudge?.content?.[0]?.text ?? ''), /^\[自动交接\]/)
+    assert.match(String(nudge?.content?.[0]?.text ?? ''), /\[记忆自检\]/)
+    assert.match(String(nudge?.content?.[0]?.text ?? ''), /先.*补记.*再|先用.*补记/)
+    assert.deepEqual(order.slice(0, 2), ['inject', 'prompt'], '自检提醒应先于自动交接提醒进入队列')
+
+    // 冷却期内再次 turn/end：不再重复提醒
+    emitTurnEnd()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(prompts.length, 1)
+    assert.equal(injected.length, 1)
+
+    // 交接被禁用：不再触发 before-handoff 自检（即使压力高）
+    const handoffRoute = h.routes.find((r) => r.path === '/api/memory-hub/handoff')
+    const disabled = await callRoute(handoffRoute, { method: 'POST', contentType: 'application/json', body: { action: 'config', patch: { enabled: false } } })
+    assert.equal(disabled.status, 200)
+    emitTurnEnd()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(prompts.length, 1)
+    assert.equal(injected.length, 1)
   } finally {
     h.restore()
   }

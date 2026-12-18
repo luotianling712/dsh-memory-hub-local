@@ -106,6 +106,7 @@ export function acquireHubRuntime(options = {}) {
       key,
       memoryRootDir,
       contributors: new Map(),
+      hooks: new Map(),
       settings: null,
       notesRootDir: '',
       pluginVersion: '',
@@ -134,6 +135,47 @@ export function acquireHubRuntime(options = {}) {
 /** 按记忆根查找已存在的运行时（找不到返回 undefined）。 */
 export function findHubRuntime(memoryDir) {
   return hubRuntimeRegistry().get(runtimeKeyFor(resolveMemoryRoot(memoryDir)))
+}
+
+/**
+ * v2.0.1：同一记忆根下的子包之间用运行时事件协作（如 recall-check 在自动交接前自检）。
+ * 事件处理函数同步调用；单个处理函数抛错不影响其它处理函数与主流程。
+ */
+export function onHubRuntimeEvent(runtime, event, handler) {
+  if (!runtime || typeof runtime !== 'object' || typeof handler !== 'function') return () => {}
+  if (!(runtime.hooks instanceof Map)) runtime.hooks = new Map()
+  let handlers = runtime.hooks.get(event)
+  if (!(handlers instanceof Set)) {
+    handlers = new Set()
+    runtime.hooks.set(event, handlers)
+  }
+  handlers.add(handler)
+  return () => { handlers.delete(handler) }
+}
+
+/** 触发运行时事件；返回成功执行的处理器个数（处理器抛错被隔离）。 */
+export function emitHubRuntimeEvent(runtime, event, ...args) {
+  if (!runtime || typeof runtime !== 'object') return 0
+  if (!(runtime.hooks instanceof Map)) runtime.hooks = new Map()
+  const handlers = runtime.hooks.get(event)
+  if (!(handlers instanceof Set)) return 0
+  let count = 0
+  for (const handler of [...handlers]) {
+    try {
+      handler(...args)
+      count++
+    } catch {}
+  }
+  return count
+}
+
+/** 由已取得的 hub-settings 句柄反查它所属的共享运行时（找不到返回 undefined）。 */
+export function hubRuntimeOfSettings(settings) {
+  if (!settings || typeof settings !== 'object') return undefined
+  for (const entry of hubRuntimeRegistry().values()) {
+    if (entry.settings === settings) return entry
+  }
+  return undefined
 }
 
 /** 读取本包 package.json 的版本号（传 import.meta.url）。 */

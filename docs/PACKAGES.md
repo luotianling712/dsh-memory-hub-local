@@ -70,3 +70,14 @@
 - vendor 锚点全过；`node tools/build-client.mjs` 幂等（git 无差异）。
 - 自有测试全过，含新增：包清单/清单文件存在性与版本一致、各子包独立 `apply`（fake ctx）注册其工具/路由、独立子包可共享 hub-settings、`configure()` 重配后同一句柄生效、整包 `modules.*` 关闭模块后不调用该子包。
 - tgz 包内容含全部依赖（`npm pack` 后 `tar -tzf` 核对）；本机 profile 安装整包 2.0.0 后 `plugin_manager` 报 applied，在线 `/api/memory-hub/settings`、vault 状态路由可用，工具仍在。
+
+## v2.0.1 补丁：自动交接前自检（before-handoff）
+
+2.0.0 的默认自检时点是 `compaction/summary`，但本机（以及默认配置）auto-handoff 会在上下文压力到阈值时先切到新会话，旧会话通常不会走到压缩——压缩时点的自动自检实际没有触发机会。2.0.1 在共享运行时上加了一个最小事件通道修复：
+
+- `packages/core/lib/runtime.js`：`onHubRuntimeEvent(runtime, event, handler)` / `emitHubRuntimeEvent(runtime, event, ...args)`（同步、单个处理器抛错不影响其它处理器与主流程）/ `hubRuntimeOfSettings(settings)`（由句柄反查运行时）；事件表 `runtime.hooks` 懒初始化，跨 HMR 保留。
+- `packages/auto-handoff`：整包挂载收 `hubRuntime`（整包 index 传入），独立安装时自取共享运行时；`turn/end` 达到阈值后、`nudge()` 发交接提醒之前 `emitHubRuntimeEvent(cfg.runtime, 'before-handoff', session)`。`[自动交接]` 文案增加：若本轮同时收到 `[记忆自检]` 提醒，先用 `memory_write`/`note_write` 补记真正值得保留的结论（不确定的跳过），再写交接单并调用 `handoff_now`。
+- `packages/recall-check`：整包挂载由 `hubSettings` 反查运行时（`hubRuntimeOfSettings`），独立安装用 `acquireHubRuntime`；用 `ctx.effect(() => onHubRuntimeEvent(runtime, 'before-handoff', ...))` 注册自检钩子。到点时以 `reason: 'handoff'` 调用同一 `selfCheck`（同一 `checkSession`/去重/报告/埋点），提醒文案为「上下文即将自动交接（旧会话将归档、新会话只带交接单）……旧会话归档后这些原文不会再回到新会话的上下文，请先用 memory_write 或 note_write 把其中确实值得长期保留的结论写下来，再完成交接」；仍受 `recallEnabled`、记忆模式 `off`、`recallInjectReminder`、`recallDedupe` 约束。
+- 顺序：`emitHubRuntimeEvent` 同步触发 `selfCheck`，其 `agent.inject` 走 `queueMicrotask` 先入队；随后 `nudge()` 的 `svc.prompt` 也走微任务后入队。测试断言回调顺序为 `['inject', 'prompt']`。
+- `recallOnTurnEnd` 默认仍为 `false`；关闭 auto-handoff 时 `before-handoff` 不触发（压缩时点自检照旧）；手动 `handoff_now` 不触发该钩子（只在自动交接阈值路径上）。
+- 版本：root、core、8 子包与 tgz 全部升到 2.0.1；新增 `test/runtime-settings.test.js` 最后一条 v2.0.1 用例；设置页 `recallEnabled` 文案改为「上下文压缩或自动交接前自动检查」。

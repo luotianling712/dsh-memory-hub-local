@@ -119,8 +119,8 @@ handoff:
   选中某个会话后，详情区有「归入当前工作区」按钮：调 `POST /api/memory-hub/handoff {action:'attach'}` 把未分组的会话挂回当前工作区（成功后提示工作区名，刷新侧栏可见分组变化）。
   模型工具 `session_history_search` / `session_history_events` / `session_history_read` 仍按当前会话 `cwd` 精确隔离，只检索同一工作区的历史会话，并排除当前会话自身与 subagent 会话——面板可放宽，工具不放宽。
   路由侧 cwd 比较统一规范化（`resolve` + 去尾斜杠；Windows 大小写不敏感），容忍尾斜杠与盘符大小写差异。
-- **压缩时点自检**：`compaction/summary` 事件**不再**写 `compaction-*` 记忆（摘要与会话日志里的原文重复，而 `session_history_*` 能直接检索原文）。压缩发生时改由自检模块跑一次全量扫描：`recall_check` 的 `selfCheck` 读 `session.snapshotEvents()`（含被压缩掉的原文），发现未记录的强断言就注入一条「压缩后这些原文不会再回到上下文，请优先补记」的提醒。会话记忆模式为 `off` 时跳过自动自检。该自动自检由 `recallEnabled` 总开关控制（默认开）。
-- **记忆记录的实际触发路径（v0.5.0 起）**：默认只在上下文压缩时自动自检，加上工作区收尾硬规则（`tools\session-recall-check.js`）与随时可用的手动 `recall_check` 工具；每轮 `turn/end` 自动自检默认关（设置页「每轮回答结束后也自动检查」`recallOnTurnEnd` 可显式打开，默认 `false`）。收尾 CLI 与插件共用 `packages/core/lib/extract.js`（`dsh-memory-hub-core/extract`）的唯一一份候选判定（不再各带一套）。真正的写入始终是 `memory_write` / `note_write`；上游 `dsh-auto-memory` 的 LLM 自动整理（`autoSummarize`，内置默认 true）历史上 44 次全部 aborted，不作为可靠记录来源。
+- **压缩时点与自动交接前自检**：`compaction/summary` 事件**不再**写 `compaction-*` 记忆（摘要与会话日志里的原文重复，而 `session_history_*` 能直接检索原文）。压缩发生时改由自检模块跑一次全量扫描：`recall_check` 的 `selfCheck` 读 `session.snapshotEvents()`（含被压缩掉的原文），发现未记录的强断言就注入一条「压缩后这些原文不会再回到上下文，请优先补记」的提醒。**v2.0.1**：自动交接通常在压缩阈值之前就切走旧会话，旧会话不会再触发 `compaction/summary`；因此 `auto-handoff` 在达到交接阈值、发交接提醒之前触发运行时的 `before-handoff` 事件，`recall-check` 借此做一次同级的全量自检并注入「即将自动交接、先补记再交接」提醒，交接提醒文案也会要求先处理这些补记。会话记忆模式为 `off` 时跳过自动自检。该自动自检由 `recallEnabled` 总开关控制（默认开）。
+- **记忆记录的实际触发路径**：默认在上下文压缩时**或自动交接前**自动自检（v2.0.1 起两个时点都真实存在），加上工作区收尾硬规则（`tools\session-recall-check.js`）与随时可用的手动 `recall_check` 工具；每轮 `turn/end` 自动自检默认关（设置页「每轮回答结束后也自动检查」`recallOnTurnEnd` 可显式打开，默认 `false`）。收尾 CLI 与插件共用 `packages/core/lib/extract.js`（`dsh-memory-hub-core/extract`）的唯一一份候选判定（不再各带一套）。真正的写入始终是 `memory_write` / `note_write`；上游 `dsh-auto-memory` 的 LLM 自动整理（`autoSummarize`，内置默认 true）历史上 44 次全部 aborted，不作为可靠记录来源。
 - **采纳率埋点（v1.0.0）**：每次真正注入的提醒把模型看到的 token（最多 8 个）写到 `$DSH_HOME/storages/dsh-recall-check/usage.jsonl`；之后的 `memory_write` / `note_write` 成功时追加写入文本。`node tools/session-recall-usage.mjs [--json] [--hours 24]` 汇总：提醒后 24 小时窗口内被写入覆盖的 token 数 / 注入 token 数即采纳率（用与判定相同的 `isCovered` 口径）。尚无注入提醒时不产生该文件。
 - **指令记忆**：统一面板「设置」里的「会话指令记忆（AGENTS.md）」读写 `dsh-agent-instructions` 会加载的候选文件：`~/.dsh/AGENTS.md`、`~/.agents/AGENTS.md`，以及项目根到目标工作目录每一层的 `AGENTS.md` / `CLAUDE.md` 与 `.local.md` 叠加层。项目根按加载器语义：向上找 `.git`，找不到就把目标目录自身当根（不再走到盘符根）。写入是原子替换，白名单限定这些候选路径。
   - **预算与去重（与加载器一致）**：每条链（用户全局 = `~/.dsh` + `~/.agents` 同组；项目链按目录分组）上限 65536 字节，单文件超过 1 MiB 加载器会直接跳过（标记 `tooLarge`，编辑器禁止修改）；同组 trim 后 SHA-1 相同的文件只保留最早一个（标记 `dedupWith`），预算按去重后合计。界面显示全局链 / 项目链已用字节与预算。
@@ -188,7 +188,7 @@ handoff:
 - 会话页底部「会话设置」：`cleanupDays`、`sessionListLimit`。
 - 数据保险库「备份设置」：`backupEnabled`、`backupKeep`、`backupIntervalMinutes`。
 - 交接页：`handoff.json` 里的 `enabled` / `thresholdRatio` / `thresholdTokens` / `cooldownMs`（profile 配置作默认）。
-- 设置页：`recallReportLimit`、`recallEnabled`、`recallOnTurnEnd`、`recallInjectReminder`、`recallDedupe`。`recallEnabled` 是自动自检总开关（默认开，压缩时点自动检查）；`recallOnTurnEnd` 控制每轮 `turn/end` 是否也自动自检（默认关）。关闭自动自检后手动 `recall_check` 工具始终可用；`recallInjectReminder` 关闭时仍写报告但不注入提醒。
+- 设置页：`recallReportLimit`、`recallEnabled`、`recallOnTurnEnd`、`recallInjectReminder`、`recallDedupe`。`recallEnabled` 是自动自检总开关（默认开，上下文压缩时与自动交接前自动检查）；`recallOnTurnEnd` 控制每轮 `turn/end` 是否也自动自检（默认关）。关闭自动自检后手动 `recall_check` 工具始终可用；`recallInjectReminder` 关闭时仍写报告但不注入提醒。
 
 路径类：`backup.dir`（保险库目录）可在数据保险库卡片的「存储位置」里改——保存会写入 profile 配置并重载插件，旧快照留在原处不自动搬，填一个拷过来的旧保险库目录即可接管；`backup.userDataDir`（v0.3.27，桌面端 userData 目录）默认按平台 AppData 推导，也可在 profile 配置或 `DSH_DESKTOP_USER_DATA_DIR` 里显式指定；`memoryDir`、`recall.memoryDir/notesDir` 仍只在 profile 配置 / 环境变量里设置；`notes.rootDir` 仍由笔记设置面板的既有「笔记库目录」入口管理。`notes.rootDir` 指向的盘符不存在时（例如把 profile 带到没有该盘的机器），笔记页会报明确错误而不是显示空库，去「笔记设置」改成当前机器的目录即可。
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-hub-session-history",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "Full-text search of what past sessions said and did through the host optional sessionQuery service: session_history_* tools and /api/memory-hub/sessions* routes; returns a clear message when the host lacks the service.",
   "type": "module",
@@ -27,7 +27,7 @@
     }
   },
   "dependencies": {
-    "dsh-memory-hub-core": "2.0.0"
+    "dsh-memory-hub-core": "2.0.1"
   },
   "bundleDependencies": [
     "dsh-memory-hub-core"

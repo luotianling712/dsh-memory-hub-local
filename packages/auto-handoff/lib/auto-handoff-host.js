@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, s
 import { isAbsolute, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { isLoopbackRequest, writeJson } from 'dsh-memory-hub-core/http-guards'
+import { emitHubRuntimeEvent } from 'dsh-memory-hub-core/runtime'
 
 const API = '/api/memory-hub/handoff'
 const PENDING_TTL_MS = 5 * 60 * 1000
@@ -122,6 +123,8 @@ export function apply(ctx, config = {}) {
     thresholdRatio: Number.isFinite(Number(config.thresholdRatio)) ? Number(config.thresholdRatio) : 0.5,
 					thresholdTokens: Number.isFinite(Number(config.thresholdTokens)) ? Number(config.thresholdTokens) : 0,
     cooldownMs: Number.isFinite(Number(config.cooldownMs)) ? Number(config.cooldownMs) : 10 * 60 * 1000,
+    // v2.0.1：同记忆根的共享运行时；达到交接阈值时先触发 before-handoff（recall-check 自检）再发交接提醒
+    runtime: config.hubRuntime,
   }
   // 统一面板里的交接设置写入记忆根目录下的 handoff.json 旁车文件；
   // profile 配置仍是默认值，旁车只存用户覆盖，null 表示恢复 profile 默认。
@@ -251,7 +254,8 @@ export function apply(ctx, config = {}) {
     const percent = pressure.ratio !== null ? Math.round(pressure.ratio * 100) : null
     const text =
       `[自动交接] 本会话上下文压力已到${percent === null ? '设定阈值' : percent + '%'}` +
-      `（约${pressure.tokens ?? '?'} tokens）。请立即按 ${TEMPLATE_RELATIVE} 的字段写成完整交接单，` +
+      `（约${pressure.tokens ?? '?'} tokens）。如果本轮同时收到 [记忆自检] 提醒，请先用 memory_write / note_write 把其中确实值得长期保留的结论补记下来（不确定的跳过）；` +
+      `然后立即按 ${TEMPLATE_RELATIVE} 的字段写成完整交接单，` +
       '并调用 handoff_now 工具，把交接单全文作为 content 参数传入。' +
       '不要询问用户，不要只回复文字；调用成功后停止，不要继续其他工作。'
     // session/event 在 Session.append 的发布阶段同步触发；必须异步提交 prompt，
@@ -406,6 +410,9 @@ export function apply(ctx, config = {}) {
     if (last !== undefined && Date.now() - last < cfg.cooldownMs) return
     const pressure = readPressure(ctx, session)
     if (!reachedThreshold(cfg, pressure)) return
+    // v2.0.1：自动交接在压缩前切走旧会话，旧会话之后不会再触发 compaction/summary；
+    // 在此触发 before-handoff，让 recall-check 有机会在归档前补做一次「压缩同级」自检并提醒。
+    try { emitHubRuntimeEvent(cfg.runtime, 'before-handoff', session) } catch {}
     if (!nudge(session, pressure)) return
     requestedAt.set(session.id, Date.now())
   })

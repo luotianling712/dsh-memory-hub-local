@@ -190,8 +190,8 @@ export function apply(ctx, config = {}) {
   }
   mountModule('auto-memory', () => autoMemory.apply(ctx, { ...memoryConfig, hubSettings, embeddedInHub: true }), moduleEnabled('autoMemory'))
   mountModule('notes', () => notes.apply(ctx, { ...notesConfig, embeddedInHub: true }), moduleEnabled('notes'))
-  mountModule('recall-check', () => recallCheck.apply(ctx, { ...recallConfig, hubSettings, embeddedInHub: true }), moduleEnabled('recallCheck'))
-  mountModule('auto-handoff', () => autoHandoff.apply(ctx, { ...handoffConfig, embeddedInHub: true }), moduleEnabled('autoHandoff'))
+  mountModule('recall-check', () => recallCheck.apply(ctx, { ...recallConfig, hubSettings, hubRuntime: runtime, embeddedInHub: true }), moduleEnabled('recallCheck'))
+  mountModule('auto-handoff', () => autoHandoff.apply(ctx, { ...handoffConfig, hubRuntime: runtime, embeddedInHub: true }), moduleEnabled('autoHandoff'))
   mountModule('session-history', () => sessionHistory.apply(ctx, { hubSettings, embeddedInHub: true }), moduleEnabled('sessionHistory'))
   mountModule('session-cleanup', () => sessionCleanup.apply(ctx, { hubSettings, embeddedInHub: true }), moduleEnabled('sessionCleanup'))
   mountModule('instructions', () => instructions.apply(ctx), moduleEnabled('instructions'))

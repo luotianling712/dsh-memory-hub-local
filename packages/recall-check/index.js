@@ -4,7 +4,7 @@
 import z from '@deepseek-ai/schemastery'
 import { apply as applyHost } from './lib/recall-check-host.js'
 import { HUB_SETTING_FIELDS } from 'dsh-memory-hub-core/hub-settings'
-import { acquireHubRuntime } from 'dsh-memory-hub-core/runtime'
+import { acquireHubRuntime, hubRuntimeOfSettings } from 'dsh-memory-hub-core/runtime'
 
 export const name = 'dsh-memory-hub-recall-check'
 export const inject = ['tools', 'systemPrompt', 'webServer']
@@ -20,7 +20,10 @@ export const Config = z.object({
 
 export function apply(ctx, config = {}) {
   if (config?.embeddedInHub === true || (config?.hubSettings !== null && typeof config?.hubSettings?.values === 'function')) {
-    return applyHost(ctx, config)
+    // 整包挂载：由 hubSettings 句柄反查共享运行时（用于注册 before-handoff 自检钩子）
+    const runtime = hubRuntimeOfSettings(config.hubSettings)
+      ?? acquireHubRuntime({ memoryDir: typeof config.memoryDir === 'string' && config.memoryDir !== '' ? config.memoryDir : undefined, owner: name })
+    return applyHost(ctx, { ...config, hubRuntime: runtime })
   }
   const enabled = config.enabled !== false
   const reportLimit = Number(config.reportLimit ?? HUB_SETTING_FIELDS.recallReportLimit.default)
@@ -45,5 +48,6 @@ export function apply(ctx, config = {}) {
     memoryDir: typeof config.memoryDir === 'string' && config.memoryDir !== '' ? config.memoryDir : runtime.memoryRootDir,
     notesDir: typeof config.notesDir === 'string' && config.notesDir !== '' ? config.notesDir : (runtime.notesRootDir || ''),
     hubSettings: runtime.settings,
+    hubRuntime: runtime,
   })
 }

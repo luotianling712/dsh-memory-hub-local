@@ -78,30 +78,32 @@ function tempRoots() {
   return { root, memory, notes }
 }
 
-test('v2.0.0：根包与共享 core、8 个子包同名同版本 2.0.0', () => {
+test('v2.0.0：根包与共享 core、8 个子包同名同版本（n.n.n）', () => {
   const root = pkgOf('../package.json')
   const core = pkgOf('../packages/core/package.json')
+  const VERSION = root.version
+  assert.match(VERSION, /^\d+\.\d+\.\d+$/)
   assert.equal(root.name, 'dsh-memory-hub-local')
-  assert.equal(root.version, '2.0.0')
+  assert.equal(root.version, VERSION)
   assert.equal(core.name, 'dsh-memory-hub-core')
-  assert.equal(core.version, '2.0.0')
+  assert.equal(core.version, VERSION)
   assert.equal(core.dsh, undefined, 'core 是共享库，不占 DSH 插件行')
   for (const key of Object.keys(core.exports)) {
     if (key === './package.json') continue
     assert.ok(exists('../packages/core/' + core.exports[key].replace('./', '')), `core 导出 ${key} 指向的文件不存在`)
   }
-  assert.equal(root.dependencies['dsh-memory-hub-core'], '2.0.0')
+  assert.equal(root.dependencies['dsh-memory-hub-core'], VERSION)
   assert.ok(root.bundleDependencies.includes('dsh-memory-hub-core'))
   assert.equal(root.workspaces.includes('packages/*'), true)
   for (const m of MODULES) {
-    assert.equal(root.dependencies[m.pkg], '2.0.0', `根包 dependencies 缺 ${m.pkg}`)
+    assert.equal(root.dependencies[m.pkg], VERSION, `根包 dependencies 缺 ${m.pkg}`)
     assert.ok(root.bundleDependencies.includes(m.pkg), `根包 bundleDependencies 缺 ${m.pkg}`)
     const pkg = pkgOf(`../packages/${m.dir}/package.json`)
     assert.equal(pkg.name, m.pkg)
-    assert.equal(pkg.version, '2.0.0')
+    assert.equal(pkg.version, VERSION)
     assert.equal(pkg.type, 'module')
     assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
-    assert.equal(pkg.dependencies['dsh-memory-hub-core'], '2.0.0')
+    assert.equal(pkg.dependencies['dsh-memory-hub-core'], VERSION)
     assert.ok(pkg.bundleDependencies.includes('dsh-memory-hub-core'))
     for (const exp of ['.', './locale/*.json', './icon']) assert.ok(pkg.exports[exp], `${pkg.name} exports 缺 ${exp}`)
     for (const f of ['index.js', 'cordis.patch.yml', 'icon.svg', 'README.md', 'locale/en.json', 'locale/zh.json']) {

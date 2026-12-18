@@ -6,13 +6,14 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { assistantTextFromMessage, assistantTextsFromEvents, compare } from 'dsh-memory-hub-core/extract'
 import { recordRecallReminder } from 'dsh-memory-hub-core/recall-usage'
+import { onHubRuntimeEvent } from 'dsh-memory-hub-core/runtime'
 
 /**
  * 插件配置。默认值写在这里，用户经 profile patch 按 id 整表覆盖。
  * @typedef {object} Config
  * @property {string} memoryDir 记忆库目录；缺省 $DSH_HOME/memory
  * @property {string} notesDir 笔记库目录；缺省 $DSH_HOME/notes
- * @property {boolean} enabled 自动自检总开关（压缩时点；每轮结束还须 hub 设置 recallOnTurnEnd=true，默认 false）
+ * @property {boolean} enabled 自动自检总开关（上下文压缩时 + 自动交接前；每轮结束还须 hub 设置 recallOnTurnEnd=true，默认 false）
  * @property {number} reportLimit 单次报告最多列出的候选条数
  * @property {boolean} injectReminder 发现遗漏时是否向下一轮注入提醒
  * @property {boolean} dedupe 同一会话内已提醒过的候选不重复提醒
@@ -144,6 +145,7 @@ export function apply(ctx, config = {}) {
 		injectReminder: config.injectReminder !== false,
 		dedupe: config.dedupe !== false,
 		hubSettings: config.hubSettings,
+		runtime: config.hubRuntime,
 	}
 	// 体验设置里的自检报告条目上限覆盖配置默认值（保存后立即生效）
 	const reportLimit = () => {
@@ -253,10 +255,14 @@ export function apply(ctx, config = {}) {
 			} catch {}
 			const head = reason === 'compaction'
 				? `[记忆自检] 上下文刚发生压缩，压缩前的原文已移出当前窗口。全量扫描发现 ${result.missing.length} 条技术断言在记忆库/笔记库中找不到对应记录；其中 ${fresh.length} 条是新候选：${list}。`
-				: `[记忆自检] 本轮结束时发现 ${result.missing.length} 条技术断言在记忆库/笔记库中找不到对应记录；其中 ${fresh.length} 条是新候选：${list}。`
+				: reason === 'handoff'
+					? `[记忆自检] 上下文即将自动交接（旧会话将归档、新会话只带交接单）。全量扫描发现 ${result.missing.length} 条技术断言在记忆库/笔记库中找不到对应记录；其中 ${fresh.length} 条是新候选：${list}。`
+					: `[记忆自检] 本轮结束时发现 ${result.missing.length} 条技术断言在记忆库/笔记库中找不到对应记录；其中 ${fresh.length} 条是新候选：${list}。`
 			const advice = reason === 'compaction'
 				? '压缩后这些原文不会再回到上下文，请优先把其中确实值得长期保留的结论用 memory_write 或 note_write 写下来（笔记需同轮登记 note-index）；不确定值不值得记的可以跳过。'
-				: '若其中有确实值得长期保留的结论，请用 memory_write 或 note_write 补记（笔记需同轮登记 note-index）。不确定是否值得记的可以跳过。'
+				: reason === 'handoff'
+					? '旧会话归档后这些原文不会再回到新会话的上下文，请先用 memory_write 或 note_write 把其中确实值得长期保留的结论写下来，再完成交接（笔记需同轮登记 note-index）；不确定值不值得记的可以跳过。'
+					: '若其中有确实值得长期保留的结论，请用 memory_write 或 note_write 补记（笔记需同轮登记 note-index）。不确定是否值得记的可以跳过。'
 			const text = head + advice + '完整报告已写入 ~/.dsh/storages/dsh-recall-check/reports/。'
 			/**
 			 * `session/event` 回调运行在 Session.append() 的发布阶段；
@@ -278,6 +284,25 @@ export function apply(ctx, config = {}) {
 		} catch {
 			// 自检失败不得影响会话
 		}
+	}
+
+	/**
+	 * v2.0.1：自动交接会在压缩之前切走旧会话（交接阈值通常早于压缩阈值），
+	 * 所以「压缩时点自检」在本机默认配置下几乎不会发生。改由 auto-handoff 在
+	 * 达到交接阈值、发出交接提醒之前触发 before-handoff 运行时事件，
+	 * 这里补做一次与压缩同级的自检，让"旧会话即将归档"成为真实的自动检查时点。
+	 */
+	if (cfg.runtime) {
+		ctx.effect(
+			() => onHubRuntimeEvent(cfg.runtime, 'before-handoff', (session) => {
+				if (!session) return
+				if (!settingFlag('recallEnabled', cfg.enabled)) return
+				if (session.header?.origin === 'subagent' || (session.header?.delegationDepth ?? 0) > 0) return
+				if (memoryModeOf(ctx, session, cfg.memoryDir) === 'off') return
+				selfCheck(session, 'handoff')
+			}),
+			'dsh-memory-hub-recall-check: before-handoff self-check',
+		)
 	}
 
 	/**
@@ -320,7 +345,7 @@ export function apply(ctx, config = {}) {
 		reportedBySession.delete(session.id)
 	})
 
-	console.log('[dsh-recall-check] ready — tool "recall_check" + compaction 自检（turn/end 自动自检默认关，需 recallOnTurnEnd=true）')
+	console.log('[dsh-recall-check] ready — tool "recall_check" + compaction / 自动交接前自检（turn/end 自动自检默认关，需 recallOnTurnEnd=true）')
 }
 
 export default apply

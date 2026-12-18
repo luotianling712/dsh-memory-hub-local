@@ -110,6 +110,6 @@ for (const dir of MODULE_DIRS) {
   pack(stageDir, rootPkg.name)
 }
 
-console.log('\n=== 2.0.0 packages ===')
+console.log(`\n=== ${VERSION} packages ===`)
 for (const r of outRecords) console.log(`${String(r.size).padStart(8)} B  ${r.tgz}`)
 console.log(`outDir: ${outDir} (${outRecords.length} tarballs, version ${VERSION})`)

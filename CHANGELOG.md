@@ -3,6 +3,16 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.0.1 — 2026-12-18
+
+**极小更新**：修复「自动交接在压缩之前就切走旧会话，导致 recall-check 的压缩时点自检没有触发机会」的问题。
+
+- **问题**：`auto-handoff` 在 `turn/end`、上下文压力达到阈值（内置默认 0.5；本机有效阈值 0.5，由 `memory/handoff.json` 覆盖 profile 里的 0.3）时就提醒模型写交接单并调用 `handoff_now` 切到新会话，旧会话归档后不会再走到 `compaction/summary`。而 `recallOnTurnEnd` 默认是 `false`，所以此前实际可用的自动自检时点基本不存在，只剩手动 `recall_check` 与工作区收尾自检。
+- **修法**：`dsh-memory-hub-core/runtime` 新增同记忆根运行时事件 `onHubRuntimeEvent` / `emitHubRuntimeEvent` / `hubRuntimeOfSettings`。`auto-handoff` 在达到交接阈值、发出「[自动交接]」提醒**之前**触发 `before-handoff`；`recall-check` 注册该钩子，在即将交接时做一次与压缩同级的全量扫描并注入「上下文即将自动交接（旧会话将归档、新会话只带交接单）……请先用 memory_write / note_write 把值得长期保留的结论写下来，再完成交接」提醒（`reason: 'handoff'`，参与同一去重与采纳率埋点）。`[自动交接]` 提醒文案同步要求：若本轮出现 `[记忆自检]` 提醒，先用 `memory_write` / `note_write` 补记真正值得保留的结论，再写交接单并调用 `handoff_now`。自检提醒通过微任务先于交接提醒入队。
+- **边界不变**：仍受 `recallEnabled` 总开关、会话记忆模式 `off`、`recallDedupe`、`recallInjectReminder`、冷却时间约束；`recallOnTurnEnd` 默认仍为 `false`（普通轮次不会每轮扫）；关闭自动交接后 `before-handoff` 不触发，压缩时点的自检照旧；`handoff_now` 手动调用与每轮自检逻辑未改。
+- **文案与界面**：`recallEnabled` 的设置说明改为「上下文压缩或自动交接前自动检查」；`tools/client-hub-tail.js` 同步并重建 `client.js`（519,077 B，旧 519,035 B）。
+- **测试**：`test/runtime-settings.test.js` 新增 1 条 v2.0.1 用例（压力未到阈值时不触发；到阈值后先注入自检提醒、再队列 `[自动交接]` 提醒；冷却期不重复；关闭交接后不再触发）。自有 `node --test "test/*.test.js"` **113/113**；含 vendor 全量 `node --test` **159/159**；`check-vendor-patches` 全过；重建幂等。
+
 ## 2.0.0 — 2026-12-18
 
 **重大版本更新（按 n.n.n 规则：第一位 1→2，低位归零）**：宿主侧 8 个常驻子系统从一个 `index.js` + `lib/` 大包里拆出来，变成 8 个各自独立的 npm 包，共享 `dsh-memory-hub-core`；整包 `dsh-memory-hub-local` 保留为「一键装全套 + 统一界面 + 旧配置兼容门面」。

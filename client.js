@@ -9073,7 +9073,7 @@ window.__ModuleLoader__.load({
       prefsCleanupDays: '闲置会话清理：超过多少天没活动就算闲置',
       prefsSessionListLimit: '会话列表每页默认显示条数',
       prefsRecallReportLimit: '自检报告最多列出多少条',
-      prefsRecallEnabled: '自动检查记忆遗漏的总开关（压缩时自动检查；关闭后只剩手动 recall_check）',
+      prefsRecallEnabled: '自动检查记忆遗漏的总开关（上下文压缩或自动交接前自动检查；关闭后只剩手动 recall_check）',
       prefsRecallOnTurnEnd: '每轮回答结束后也自动检查记忆遗漏（默认关；开启后每轮都跑）',
       prefsRecallInjectReminder: '检查发现遗漏时在下一轮提醒我',
       prefsRecallDedupe: '同一会话内已提醒过的内容不重复提醒',
@@ -9223,7 +9223,7 @@ window.__ModuleLoader__.load({
       aboutInstructionsTitle: '指令编辑器设计参考：dsh-agent-instructions-editor 0.2.6（作者 MaRi23333）',
       aboutInstructionsBody: 'Apache-2.0 AND MIT 许可。本插件的 AGENTS.md 指令编辑器参照其设计实现了与 dsh-agent-instructions 加载器一致的预算显示、同组去重、项目根发现、保存乐观锁与原子写加固；记为独立实现，未复制其代码。项目地址：',
       aboutLocalTitle: '本地新增内容',
-      aboutLocalBody: '记忆自检（recall_check）、自动会话交接（handoff_now 与阈值触发）、会话历史检索（session_history_*，基于宿主 sessionQuery）、压缩时点自检提醒、AGENTS.md 指令文件编辑以及本插件的统一界面外壳为本地新增，不来自上述第三方包。',
+      aboutLocalBody: '记忆自检（recall_check）、自动会话交接（handoff_now 与阈值触发）、会话历史检索（session_history_*，基于宿主 sessionQuery）、压缩时点与自动交接前自检提醒、AGENTS.md 指令文件编辑以及本插件的统一界面外壳为本地新增，不来自上述第三方包。',
       aboutLicense: '完整版权与许可文本随包附带于 THIRD-PARTY-NOTICES.md 与 LICENSE。',
     }
 
