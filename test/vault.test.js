@@ -8,7 +8,7 @@ import {
 import { join, resolve } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { apply } from '../index.js'
-import { apply as vaultApply, VAULT_MARKER_FILENAME, createVault, listFilesRecursive, resolveUserDataDir, resolveVaultDir, validateVaultDir, vaultDirSource } from '../lib/vault-host.js'
+import { apply as vaultApply, VAULT_MARKER_FILENAME, createVault, listFilesRecursive, resolveUserDataDir, resolveVaultDir, snapshotsToPrune, validateVaultDir, vaultDirSource } from '../lib/vault-host.js'
 
 function fakeCtx() {
   const tools = []
@@ -72,7 +72,7 @@ function mount(world, extra = {}) {
   apply(harness.ctx, {
     memoryDir: world.memory,
     notes: { rootDir: world.notes },
-    backup: { dir: world.vault, userDataDir: world.userData },
+    backup: { dir: world.vault, userDataDir: world.userData, full: true },
     recall: { memoryDir: world.memory, notesDir: world.notes },
     ...extra,
   })
@@ -520,7 +520,7 @@ test('v0.3.25：目录位于 memoryDir 内部时拒绝启用保险库，不改�
   }
 })
 
-test('v0.3.21：DSH_HOME 全量覆盖——sessions/storages/attachments/profile 配置/凭据进快照；node_modules/cache/二进制/日志不进', () => {
+test('v0.3.21/0.4.0：full=true 时 DSH_HOME 全覆盖，但凭据/密钥类不进；node_modules/cache/二进制/日志不进', () => {
   const world = makeWorld()
   try {
     writeMemory(world, 'a', 'x')
@@ -533,6 +533,7 @@ test('v0.3.21：DSH_HOME 全量覆盖——sessions/storages/attachments/profile
     put('storages/workspace.json', '{"w":1}')
     put('attachments/a.bin', 'ATTACH')
     put('profiles/desktop/cordis.patch.yml', '# config')
+    put('profiles/desktop/settings.json', '{}')
     put('profiles/desktop/node_modules/pkg/index.js', 'SKIP')
     put('cache/c.bin', 'SKIP-CACHE')
     put('data/sample-plugin/config.json', '{"proxy":1}')
@@ -550,11 +551,11 @@ test('v0.3.21：DSH_HOME 全量覆盖——sessions/storages/attachments/profile
       const all = manifest.files.map((f) => `${f.dataset}:${f.path}`)
       for (const want of [
         'sessions:s1.md', 'storages:workspace.json', 'attachments:a.bin',
-        'profiles:desktop/cordis.patch.yml', 'home-extra:data/sample-plugin/config.json',
+        'profiles:desktop/settings.json', 'home-extra:data/sample-plugin/config.json',
         'home-extra:sample-tool/settings.json', 'home-extra:channel-pack/checkin.json',
-        'home-extra:.credentials.yaml', 'instructions:dsh-home-AGENTS.md',
+        'instructions:dsh-home-AGENTS.md',
       ]) assert.ok(all.includes(want), `缺少 ${want}`)
-      for (const bad of ['node_modules', 'cache/c.bin', 'cache.db', 'bin/core.bin', 'cli-probe.log']) {
+      for (const bad of ['node_modules', 'cache/c.bin', 'cache.db', 'bin/core.bin', 'cli-probe.log', '.credentials.yaml', 'cordis.patch.yml']) {
         assert.equal(all.some((x) => x.includes(bad)), false, `不应包含 ${bad}`)
       }
       // AGENTS.md 归 instructions 数据集，home-extra 不重复收
@@ -835,7 +836,7 @@ test('v0.3.27：resolveUserDataDir 默认位置按平台、配置与环境变量
   )
 })
 
-test('v0.3.27：桌面端 userData 进保险库（跳过 Chromium 缓存与锁文件），手动恢复写回', async () => {
+test('v0.3.27/0.4.0：桌面端 userData 进保险库（full=true；跳过 Chromium 缓存、锁文件与 Cookies/Local State），手动恢复写回非敏感文件', async () => {
   const world = makeWorld()
   try {
     writeMemory(world, 'alpha', 'ALPHA BODY')
@@ -860,7 +861,7 @@ test('v0.3.27：桌面端 userData 进保险库（跳过 Chromium 缓存与锁�
       const ids = snapshotIds(world)
       const manifest = JSON.parse(readFileSync(join(world.vault, 'snapshots', ids[0], 'manifest.json'), 'utf8'))
       const files = manifest.files.filter((f) => f.dataset === 'desktop-userdata').map((f) => f.path).sort()
-      assert.deepEqual(files, ['Local Storage/leveldb', 'Network/Cookies', 'Preferences', 'desktop/settings.json'])
+      assert.deepEqual(files, ['Local Storage/leveldb', 'Preferences', 'desktop/settings.json'])
       const info = manifest.datasets.find((d) => d.id === 'desktop-userdata')
       assert.equal(info.source, world.userData)
       const get = await callRoute(vaultRoute(h))
@@ -872,7 +873,7 @@ test('v0.3.27：桌面端 userData 进保险库（跳过 Chromium 缓存与锁�
       const res = await callRoute(vaultRoute(h), { method: 'POST', body: { action: 'restore' } })
       assert.equal(res.status, 200)
       assert.equal(readFileSync(join(world.userData, 'desktop', 'settings.json'), 'utf8'), '{"v":1}\n')
-      assert.equal(readFileSync(join(world.userData, 'Network', 'Cookies'), 'utf8'), 'COOKIES-V1')
+      assert.equal(readFileSync(join(world.userData, 'Network', 'Cookies'), 'utf8'), 'COOKIES-V2', 'cookie 文件不进备份，恢复不应覆盖它')
       assert.equal(readFileSync(join(world.userData, 'Cache', 'data_0'), 'utf8'), 'CACHE')
     } finally {
       dispose(h)
@@ -881,4 +882,38 @@ test('v0.3.27：桌面端 userData 进保险库（跳过 Chromium 缓存与锁�
     restoreEnv(world)
     rmSync(world.root, { recursive: true, force: true })
   }
+})
+
+
+test('v0.4.0：index 默认 backup.full=false 只备份 core（memory/notes/instructions），系统态目录与凭据不进快照', () => {
+  const world = makeWorld()
+  try {
+    useWorldEnv(world)
+    writeMemory(world, 'core-note', 'CORE')
+    writeFileSync(join(world.notes, 'n.md'), '# note\n')
+    writeFileSync(join(world.dshHome, 'AGENTS.md'), '# agents\n')
+    mkdirSync(join(world.dshHome, 'sessions'), { recursive: true }); writeFileSync(join(world.dshHome, 'sessions', 's.md'), 'S')
+    mkdirSync(join(world.dshHome, 'storages'), { recursive: true }); writeFileSync(join(world.dshHome, 'storages', 'x.json'), '{}')
+    writeFileSync(join(world.dshHome, '.credentials.yaml'), 'secret: yes')
+    const harness = fakeCtx()
+    apply(harness.ctx, { memoryDir: world.memory, notes: { rootDir: world.notes }, recall: { memoryDir: world.memory, notesDir: world.notes }, backup: { dir: world.vault, userDataDir: world.userData } })
+    try {
+      const ids = snapshotIds(world)
+      const manifest = JSON.parse(readFileSync(join(world.vault, 'snapshots', ids[0], 'manifest.json'), 'utf8'))
+      assert.deepEqual(manifest.datasets.map((d) => d.id), ['memory', 'notes', 'instructions'])
+      const all = manifest.files.map((f) => f.dataset + ':' + f.path)
+      assert.ok(all.some((x) => x.startsWith('memory:') && x.includes('core-note')), 'memory included')
+      assert.ok(all.includes('notes:n.md'))
+      assert.equal(all.some((x) => /^(sessions|storages|attachments|profiles|home-extra|desktop-userdata):/.test(x)), false, 'no system datasets by default')
+    } finally { dispose(harness) }
+  } finally { restoreEnv(world); rmSync(world.root, { recursive: true, force: true }) }
+})
+
+test('v0.4.0：时间分档保留——keep 份之外保留 24h 每小时代表 + 7d 每天代表', () => {
+  const now = Date.UTC(2026, 11, 18, 12, 0, 0)
+  const H = 3600000
+  const mk = (id, ago, reason = 'change') => ({ id, createdAtMs: now - ago, createdAt: new Date(now - ago).toISOString(), reason })
+  const list = [mk('a', 30 * H), mk('b', 28 * H), mk('c', 5 * H), mk('d', 4 * H), mk('e', 3 * H), mk('f', 10 * 60000), mk('g', 5 * 60000)]
+  assert.deepEqual(snapshotsToPrune(list, 3, now).map((m) => m.id), ['a', 'f'])
+  assert.deepEqual(snapshotsToPrune(list, 10, now), [])
 })

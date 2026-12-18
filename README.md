@@ -118,6 +118,9 @@ handoff:
 - **快照格式**：`<vault>/snapshots/<id>/manifest.json` + `data/<dataset>/<relpath>`；manifest 里每个文件带 sha256/size 与整份 contentHash，可脱离插件校验。
 - **体验设置**：`backupEnabled`、`backupKeep`、`backupIntervalMinutes` 在数据保险库卡片的「备份设置」里调整。
 
+- **v0.4.0 默认备份范围与排除**：默认（`backup.full=false`）只保 core：记忆根目录（含 `.history`、`hub-settings.json`、`handoff.json`）、笔记库、`$DSH_HOME/AGENTS.md` 与 `~/.agents/AGENTS.md`。系统态数据集（sessions、storages、attachments、profiles、home-extra、desktop-userdata）要显式 `backup.full: true`；full 模式也排除可重建缓存（`session-search.db*`、`dsh-market/catalog-served`）与明文凭据（`.credentials.yaml`、`openai-gateway/api-key`、`video-settings-token`、`cordis.patch.yml`、`Network/Cookies`、`Local State`）。
+- **v0.4.0 保留策略**：`backupKeep` 是最新 N 份的份数；另有 24 小时内每小时最新一份、7 天内每天最新一份、最近一份 `pre-restore` 受保护，不会被按份数删掉。
+
 ## 配置
 
 `memory_*` 的字段平铺在顶层，与旧 `dsh-auto-memory` 行字段同名，便于从旧配置直接迁移：

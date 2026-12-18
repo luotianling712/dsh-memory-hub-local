@@ -72,7 +72,9 @@ export const Config = z.object({
   backup: z.object({
     dir: z.string().default(''),
     userDataDir: z.string().default(''),
-  }).default({ dir: '', userDataDir: '' }),
+    // v0.4.0: false（默认）= 只备份 core：memory + notes + AGENTS；true = 连同系统态数据集一起备份。
+    full: z.boolean().default(false),
+  }).default({ dir: '', userDataDir: '', full: false }),
 })
 
 function readPluginVersion() {
@@ -171,6 +173,7 @@ export function apply(ctx, config = {}) {
     dshHome: resolveDshHome(),
     vaultDir: typeof config.backup?.dir === 'string' ? config.backup.dir.trim() : '',
     userDataDir: resolveUserDataDir(config.backup?.userDataDir),
+    full: config.backup?.full === true,
     pluginVersion: readPluginVersion(),
     hubSettings,
     logger: ctx.logger,

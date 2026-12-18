@@ -3,6 +3,18 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 0.4.0 — 2026-12-18
+
+**不兼容变化**：保险库默认范围缩小为 core。要保留旧版「整个 DSH_HOME + 桌面端 userData」的全量备份，在 profile 配置里加 `backup.full: true`。
+
+- 默认（`backup.full=false`）只备份 core：`memory`（记忆根目录全部，含 .history 与 hub-settings.json/handoff.json）、`notes`、`instructions`（`$DSH_HOME/AGENTS.md` 与 `$AGENTS_HOME/AGENTS.md`）。
+- `backup.full: true` 才加入系统态数据集：sessions、storages、attachments、profiles、home-extra、desktop-userdata。
+- 即使在 full 模式也排除：
+  - 可重建缓存：`storages/session-search.db`、`-wal`、`-shm`，`dsh-market/catalog-served/**`；
+  - 明文凭据/密钥：`.credentials.yaml`、`openai-gateway/api-key`、`video-settings-token`、`cordis.patch.yml`、`Network/Cookies`、`Local State`。
+- 保留策略不再是「只留 backupKeep 份」：最近 `backupKeep` 份之外，还会保护 24 小时内每小时最新一份、7 天内每天最新一份、以及最近一份 `pre-restore` 快照（新增导出 `snapshotsToPrune`）。活跃会话 2 分钟一份时，仍能按小时/天回看。
+- 测试：全量 87 条通过（新增 4 条：0.3.29 设置一致性 2 条 + vault 26 条中的 core 默认 1 条、时间分档保留 1 条）。
+
 ## 0.3.29 — 2026-12-18
 
 - 修复设置默认值分裂（实测：清空覆盖值后 `/api/memory-hub/settings` 显示 `autoSummarize=true`，而 `/api/auto-memory/config.get` 的 effective 为 false，自动固化实际被关闭）：
