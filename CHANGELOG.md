@@ -3,6 +3,13 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 0.4.7 — 2026-12-18
+
+- 设置单一来源继续收口：`auto-memory-host.js` 删除重复的 `SETTABLE_FIELDS` 白名单与范围校验，字段名统一取 `hub-settings.js` 的 `AUTO_MEMORY_SETTING_KEYS`（8 个共享字段）；`Config` 默认值、`memoryLimits()` 的兜底也改从 `HUB_SETTING_FIELDS` 取。
+- 删除旧 `memory/settings.json` 的运行时回退：`readOverrides` / `loadSettings` / `applySettings` 及 `profileDefaults` / `live` / `config` 三份拷贝、`onChange` 补丁全部移除；`hubSettings` 句柄成为必需依赖，缺失时 auto-memory 拒绝挂载。`live` 字段改为每次读取 `hubSettings.values()` 的 getter，保存后立即生效。旧文件的一次性迁移（改名 `.migrated`）保留在 `createHubSettings`；迁移字段补齐 `enableUserScope` 与 `autoSummarizeMaxTokens`（0.3.24 曾允许写入旧 settings.json 却未迁移）。
+- `config.set` 改由 `hubSettings.update` 统一校验、加锁、落盘：非法值整体拒绝 400（不再静默丢弃单个非法字段），`null` 恢复默认，未知字段仍 400。
+- 测试 94/94 通过：新增共享字段名单一致性、缺句柄拒绝挂载、8 字段 `config.get` 与 `hub-settings` 全量一致、旧 settings.json 不再被读取、`config.set` 校验等 5 条，迁移用例补两字段。`tools/check-vendor-patches.mjs` 锚点同步更新。
+
 ## 0.4.6 — 2026-12-18
 
 - 自动快照异步化（Worker 线程）：计时器、文件变化触发的快照改为在 `lib/vault-snapshot-worker.js` 中执行（同步读文件+SHA-256 不再占用主线程）；同一时间只跑一个 worker，期间的新触发合并为排队原因，结束后补跑一次。启动/退出/HTTP 手动快照仍走同步路径（用户主动触发，可接受）。

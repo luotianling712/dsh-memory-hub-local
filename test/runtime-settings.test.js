@@ -2,11 +2,12 @@
 // 全部用最小 fake ctx，不启动宿主。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { apply } from '../index.js'
-import { createHubSettings } from '../lib/hub-settings.js'
+import autoMemory from '../lib/auto-memory-host.js'
+import { AUTO_MEMORY_SETTING_KEYS, HUB_SETTING_FIELDS, createHubSettings } from '../lib/hub-settings.js'
 
 function fakeCtx(services = {}) {
   const tools = []
@@ -397,4 +398,100 @@ test('v0.4.1：备份时间窗设置 backupHourlyHours / backupDailyDays 默认 
     assert.equal(reset.body.values.backupHourlyHours, 24)
     assert.equal(reset.body.values.backupDailyDays, 7)
   } finally { h.restore() }
+})
+
+test('v0.4.7：auto-memory 共享字段名单只在 hub-settings 定义一次，且每项都有完整规格', () => {
+  assert.equal(AUTO_MEMORY_SETTING_KEYS.length, 8)
+  assert.equal(new Set(AUTO_MEMORY_SETTING_KEYS).size, 8)
+  for (const key of AUTO_MEMORY_SETTING_KEYS) {
+    assert.ok(HUB_SETTING_FIELDS[key], key + ' 必须在 HUB_SETTING_FIELDS 中定义')
+    assert.ok(Object.prototype.hasOwnProperty.call(HUB_SETTING_FIELDS[key], 'default'), key + ' 必须有 default')
+  }
+})
+
+test('v0.4.7：auto-memory 缺少共享设置句柄时拒绝挂载（不再回退旧 settings.json）', () => {
+  assert.throws(() => autoMemory({}, { memoryDir: tmpdir() }), /shared hub settings handle/)
+  assert.throws(() => autoMemory({}, { memoryDir: tmpdir(), hubSettings: {} }), /shared hub settings handle/)
+})
+
+test('v0.4.7：config.get 的 8 个 effective 字段与 hub-settings.values() 全量一致（默认/覆盖/恢复后）', async () => {
+  const fetches = []
+  const h = mount({}, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
+  try {
+    const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+    const cfgGet = fetches.find((f) => f.path === '/api/auto-memory/config.get')
+    const read = async () => (await cfgGet.fetch(new Request('http://127.0.0.1/api/auto-memory/config.get'))).json()
+    const pick = (values) => Object.fromEntries(AUTO_MEMORY_SETTING_KEYS.map((k) => [k, values[k]]))
+    const compare = async () => {
+      const g = await callRoute(route)
+      const data = await read()
+      assert.deepEqual(data.effective, pick(g.body.values))
+    }
+    await compare()
+    const saved = await callRoute(route, { method: 'POST', body: { patch: { maxBytes: 32768, importSources: ['C:/src-a', 'C:/src-b'] } } })
+    assert.equal(saved.status, 200)
+    await compare()
+    assert.equal((await read()).effective.maxBytes, 32768)
+    const reset = await callRoute(route, { method: 'POST', body: { patch: { maxBytes: null, importSources: null } } })
+    assert.equal(reset.status, 200)
+    await compare()
+  } finally {
+    h.restore()
+  }
+})
+
+test('v0.4.7：挂载后旧 settings.json 不再被读取（没有第二份运行时来源）', async () => {
+  const fetches = []
+  const h = mount({}, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
+  try {
+    writeFileSync(join(h.memory, 'settings.json'), JSON.stringify({ maxBytes: 1024, minImportance: 1 }))
+    const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+    const g = await callRoute(route)
+    assert.equal(g.body.values.maxBytes, HUB_SETTING_FIELDS.maxBytes.default)
+    assert.equal(g.body.values.minImportance, HUB_SETTING_FIELDS.minImportance.default)
+    const cfgGet = fetches.find((f) => f.path === '/api/auto-memory/config.get')
+    const data = await (await cfgGet.fetch(new Request('http://127.0.0.1/api/auto-memory/config.get'))).json()
+    assert.equal(data.effective.maxBytes, HUB_SETTING_FIELDS.maxBytes.default)
+    assert.equal(data.overrides.maxBytes, undefined)
+  } finally {
+    h.restore()
+  }
+})
+
+test('v0.4.7：auto-memory config.set 经共享句柄校验——非法值整体拒绝、null 恢复默认、未知字段 400', async () => {
+  const fetches = []
+  const h = mount({}, { connection: { fetch: { register: (spec) => { fetches.push(spec); return () => {} } } } })
+  try {
+    const cfgGet = fetches.find((f) => f.path === '/api/auto-memory/config.get')
+    const cfgSet = fetches.find((f) => f.path === '/api/auto-memory/config.set')
+    const read = async () => (await cfgGet.fetch(new Request('http://127.0.0.1/api/auto-memory/config.get'))).json()
+    const post = (body) => cfgSet.fetch(new Request('http://127.0.0.1/api/auto-memory/config.set', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }))
+    const hubFile = join(h.memory, 'hub-settings.json')
+
+    let r = await post({ maxBytes: 10 })
+    assert.equal(r.status, 400)
+    assert.equal(existsSync(hubFile), false, '非法值不得落盘')
+    assert.equal((await read()).effective.maxBytes, HUB_SETTING_FIELDS.maxBytes.default)
+
+    r = await post({ unknownField: 1 })
+    assert.equal(r.status, 400)
+    assert.match((await r.json()).error, /unknown fields/)
+
+    r = await post({ minImportance: 2 })
+    assert.equal(r.status, 200)
+    assert.equal((await r.json()).overrides.minImportance, 2)
+    assert.equal((await read()).effective.minImportance, 2)
+    assert.equal(JSON.parse(readFileSync(hubFile, 'utf8')).minImportance, 2)
+
+    r = await post({ minImportance: null })
+    assert.equal(r.status, 200)
+    assert.equal((await r.json()).overrides.minImportance, undefined)
+    assert.equal((await read()).effective.minImportance, HUB_SETTING_FIELDS.minImportance.default)
+  } finally {
+    h.restore()
+  }
 })

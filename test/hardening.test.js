@@ -335,7 +335,7 @@ test('memory_delete 后对应 .history 快照目录被清理（无孤儿堆积�
   }
 })
 
-test('旧版 memory/settings.json 迁移进 hub-settings.json 并改名留档', () => {
+test('旧版 memory/settings.json 迁移进 hub-settings.json 并改名留档（含 0.3.24 新增的 enableUserScope / autoSummarizeMaxTokens）', () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-memory-hub-migrate-'))
   const dshHome = join(root, 'dsh-home')
   const memoryDir = join(root, 'memory')
@@ -349,6 +349,8 @@ test('旧版 memory/settings.json 迁移进 hub-settings.json 并改名留档', 
     autoSummarizeMaxMemories: 7,
     staleAfterDays: 120,
     importSources: ['C:/legacy-src'],
+    enableUserScope: false,
+    autoSummarizeMaxTokens: 4096,
   }))
   const oldEnv = process.env.DSH_HOME
   process.env.DSH_HOME = dshHome
@@ -361,6 +363,8 @@ test('旧版 memory/settings.json 迁移进 hub-settings.json 并改名留档', 
     assert.equal(hub.autoSummarizeMaxMemories, 7)
     assert.equal(hub.staleAfterDays, 120)
     assert.deepEqual(hub.importSources, ['C:/legacy-src'])
+    assert.equal(hub.enableUserScope, false)
+    assert.equal(hub.autoSummarizeMaxTokens, 4096)
     assert.equal(existsSync(join(memoryDir, 'settings.json')), false)
     assert.equal(readFileSync(join(memoryDir, 'settings.json.migrated'), 'utf8').includes('minImportance'), true)
   } finally {

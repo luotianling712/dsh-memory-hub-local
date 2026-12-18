@@ -7,17 +7,22 @@
 ## lib/auto-memory-host.js（上游 rolldown 打包产物，文件含一个 NUL 字节）
 
 1. `memoryLimits()`：从 hub-settings 按次读取正文/描述/标题/关键词上限与快照份数。
-2. `memorySettingsOverrides()` + `hubSettingsRef` + `onChange` 订阅：记忆覆盖设置统一来自
-   `<记忆根>/hub-settings.json`（旧 `settings.json` 仅在无共享设置句柄时回退）。
-   v0.3.24：`SETTABLE_FIELDS` 增加 `enableUserScope`、`autoSummarizeMaxTokens`，随同一套
-   onChange 热更新 live 配置（自动固化的 `maxTokens` 读 `options.autoSummarizeMaxTokens`）。
+2. `memorySettingsOverrides()` + `requireHubSettings()`：记忆覆盖设置只来自
+   `<记忆根>/hub-settings.json`，共享句柄是必需依赖（缺失即拒绝挂载，不再回退旧 `settings.json`）。
+   v0.4.7：删除本地重复的 `SETTABLE_FIELDS` 白名单/校验与旧 `settings.json` 读写（`readOverrides` /
+   `loadSettings` / `applySettings`）；字段名单取 `hub-settings.js` 的 `AUTO_MEMORY_SETTING_KEYS`，
+   默认值取 `HUB_SETTING_FIELDS`；`live` 的 8 个共享字段改为实时 getter（读 `hubSettings.values()`），
+   不再有 `profileDefaults` / `onChange` 拷贝与补丁。`enableUserScope`、`autoSummarizeMaxTokens`
+   与其余 6 个共享字段走同一份名单（自动固化的 `maxTokens` 读 `options.autoSummarizeMaxTokens`）。
 3. `memory_write`：超长字段（而非 `procedure`）从静默截断改为显式报错不落盘；
    文案为中文。
 4. 快照：`archiveMemorySnapshot()` 在同名覆盖且内容变化时写入 `.history/<name>/`，
    保留份数由 `snapshotLimit` 控制（0 关闭）；`pruneOrphanSnapshots()` 在 `rebuildIndex`
    时清理无对应记忆的孤儿快照目录；`clear` 删除整个 `.history`。
 5. `memory_read`：输出 schema 与渲染增加 `snapshots`（`includeHistory` 时列出本地快照）。
-6. `/api/auto-memory/config.get` / `config.set`：读写改走共享 hub-settings，并同步 `live`。
+6. `/api/auto-memory/config.get` / `config.set`：`config.get` 的 `effective` 直接取 `hubSettings.values()`；
+   `config.set` 只接受 `AUTO_MEMORY_SETTING_KEYS` 内的字段并交给 `hubSettings.update` 统一校验/加锁/落盘/通知
+   （非法值整体 400、`null` 恢复默认）。
 7. 文案中文化：7 个 `memory_*` 工具描述、参数描述、静态报错与超长报错统一为中文。
 
 ## lib/note-host.js（上游源码）
