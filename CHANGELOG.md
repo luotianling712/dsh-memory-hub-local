@@ -3,7 +3,13 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
-## 0.4.5 — 2026-12-18
+## 0.4.6 — 2026-12-18
+
+- 自动快照异步化（Worker 线程）：计时器、文件变化触发的快照改为在 `lib/vault-snapshot-worker.js` 中执行（同步读文件+SHA-256 不再占用主线程）；同一时间只跑一个 worker，期间的新触发合并为排队原因，结束后补跑一次。启动/退出/HTTP 手动快照仍走同步路径（用户主动触发，可接受）。
+- `validateVaultDir` 增加 realpath 比对：保险库目录/记忆库等存在时按真实路径判断包含关系，阻止经 junction/符号链接绕过「保险库不得位于数据目录内」。
+- 测试 89/89 通过（vault 27 条）；新增 worker 文件随包发布。
+
+
 
 - 保险库恢复分级：手动 `restore` 默认只恢复 core（memory/notes/instructions），跳过 sessions/storages/attachments/profiles/home-extra/desktop-userdata；要恢复系统态须显式 `scope: 'all'`。返回结果新增 `scope`（core/all/auto）。界面「恢复记忆、笔记与指令…」按钮只做 core 恢复，提示不再动会话与设置；vaultDesc 说明同步。自动恢复路径不变（仍只补 memory/notes/instructions）。
 - 测试卫生：把项目根目录里 5 个 backup-* 与 12 个历史 tgz 移到 `logs\memory-hub-archive-20261218\`，`node --test` 不再误扫旧备份；默认命令直接 89/89 通过。新增恢复 scope 测试（默认不动系统文件、scope=all 才恢复）。
