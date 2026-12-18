@@ -3,6 +3,12 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 0.4.5 — 2026-12-18
+
+- 保险库恢复分级：手动 `restore` 默认只恢复 core（memory/notes/instructions），跳过 sessions/storages/attachments/profiles/home-extra/desktop-userdata；要恢复系统态须显式 `scope: 'all'`。返回结果新增 `scope`（core/all/auto）。界面「恢复记忆、笔记与指令…」按钮只做 core 恢复，提示不再动会话与设置；vaultDesc 说明同步。自动恢复路径不变（仍只补 memory/notes/instructions）。
+- 测试卫生：把项目根目录里 5 个 backup-* 与 12 个历史 tgz 移到 `logs\memory-hub-archive-20261218\`，`node --test` 不再误扫旧备份；默认命令直接 89/89 通过。新增恢复 scope 测试（默认不动系统文件、scope=all 才恢复）。
+- 版本 0.4.5。
+
 ## 0.4.4 — 2026-12-18
 
 - 用户可见文案语义审查与修复（不改保留/备份行为）：

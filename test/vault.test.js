@@ -870,7 +870,7 @@ test('v0.3.27/0.4.0：桌面端 userData 进保险库（full=true；跳过 Chrom
       // 改动后手动恢复最新快照 → 写回旧值；被跳过的缓存不在快照里，不会被删
       writeFileSync(join(world.userData, 'desktop', 'settings.json'), '{"v":2}\n')
       writeFileSync(join(world.userData, 'Network', 'Cookies'), 'COOKIES-V2')
-      const res = await callRoute(vaultRoute(h), { method: 'POST', body: { action: 'restore' } })
+      const res = await callRoute(vaultRoute(h), { method: 'POST', body: { action: 'restore', scope: 'all' } })
       assert.equal(res.status, 200)
       assert.equal(readFileSync(join(world.userData, 'desktop', 'settings.json'), 'utf8'), '{"v":1}\n')
       assert.equal(readFileSync(join(world.userData, 'Network', 'Cookies'), 'utf8'), 'COOKIES-V2', 'cookie 文件不进备份，恢复不应覆盖它')
@@ -918,4 +918,30 @@ test('v0.4.0：时间分档保留——keep 份之外保留 24h 每小时代表 
   assert.deepEqual(snapshotsToPrune(list, 10, now), [])
   assert.deepEqual(snapshotsToPrune(list, 3, now, { hourlyHours: 0, dailyDays: 7 }).map((m) => m.id), ['a', 'c', 'd', 'e'])
   assert.deepEqual(snapshotsToPrune(list, 3, now, { hourlyHours: 0, dailyDays: 0 }).map((m) => m.id), ['a', 'b', 'c', 'd'])
+})
+
+
+test('v0.4.5：手动恢复默认只恢复 core（memory/notes/instructions），系统文件不动；scope=all 才恢复系统态', async () => {
+  const world = makeWorld()
+  try {
+    writeMemory(world, 'scope-core', 'V1')
+    writeFileSync(join(world.dshHome, 'system.txt'), 'SYS-V1')
+    const h = mount(world)
+    try {
+      const route = vaultRoute(h)
+      const ids = snapshotIds(world)
+      const first = ids[0]
+      writeMemory(world, 'scope-core', 'V2')
+      writeFileSync(join(world.dshHome, 'system.txt'), 'SYS-V2')
+      const r1 = await callRoute(route, { method: 'POST', body: { action: 'restore', id: first } })
+      assert.equal(r1.status, 200)
+      assert.equal(r1.body.result.scope, 'core')
+      assert.match(readFileSync(join(world.memory, 'scope-core.md'), 'utf8'), /V1/, 'core 记忆应恢复')
+      assert.equal(readFileSync(join(world.dshHome, 'system.txt'), 'utf8'), 'SYS-V2', '默认恢复不应动系统文件')
+      const r2 = await callRoute(route, { method: 'POST', body: { action: 'restore', id: first, scope: 'all' } })
+      assert.equal(r2.status, 200)
+      assert.equal(r2.body.result.scope, 'all')
+      assert.equal(readFileSync(join(world.dshHome, 'system.txt'), 'utf8'), 'SYS-V1', 'scope=all 才恢复系统文件')
+    } finally { dispose(h) }
+  } finally { restoreEnv(world); rmSync(world.root, { recursive: true, force: true }) }
 })
