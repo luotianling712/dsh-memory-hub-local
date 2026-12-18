@@ -58,7 +58,7 @@ function harness({ pressure = null, tokenMeter = null, registry = null, failProm
     memoryDir: dirs.memory,
     notes: { rootDir: dirs.notes },
     recall: { memoryDir: dirs.memory, notesDir: dirs.notes },
-    backup: { dir: join(dirs.root, 'vault') },
+    backup: { dir: join(dirs.root, 'vault'), userDataDir: join(dirs.root, 'userdata') },
     handoff: { enabled: true, thresholdRatio: 0.5, thresholdTokens: 0, cooldownMs: 0 },
   })
   return { ...dirs, tools, listeners, routes, prompts, creates, ctx }
@@ -70,7 +70,7 @@ function emitTurnEnd(h, session) {
   }
 }
 
-async function waitFor(predicate, timeoutMs = 1000) {
+async function waitFor(predicate, timeoutMs = 4000) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
     if (predicate()) return

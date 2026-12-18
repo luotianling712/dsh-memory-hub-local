@@ -3,6 +3,16 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 0.3.28 — 2026-12-18
+
+- 修复 0.3.27 的问题：运行中的 Chromium 会独占 `Network/Cookies`、`Local Storage/leveldb/LOCK`、`Session Storage/LOCK` 等文件（EBUSY），导致 0.3.27 每次快照都被标为 `complete=false`、整份快照校验失败。现在 `desktop-userdata` 是 optional 数据集：其中个别文件读失败只记入 manifest 的 `optionalSkippedFiles` 与状态 `lastOptionalSkipped`，不再把整份快照标成不完整（真实缺失的必需数据仍会标 `complete=false`）；`LOCK` 文件直接跳过。
+
+## 0.3.27 — 2026-12-18
+
+- 数据保险库新增 `desktop-userdata` 数据集：备份桌面端 Electron userData 目录（默认 Windows `%APPDATA%\@deepseek-ai\dsh-desktop`、macOS `~/Library/Application Support/@deepseek-ai/dsh-desktop`、Linux `$XDG_CONFIG_HOME/@deepseek-ai/dsh-desktop`；可用 `backup.userDataDir` 或环境变量 `DSH_DESKTOP_USER_DATA_DIR` 覆盖，支持 `~`）。备份 desktop 设置/语言缓存、Cookies、Local Storage、Session Storage、blob_storage、Preferences、Local State、plugin-operations、logs 等小状态；跳过 Chromium 缓存/着色器目录（`Cache*`、`Code Cache*`、`GPUCache*`、`GPUPersistentCache*`、`GrShaderCache*`、`ShaderCache*`、`Dawn*Cache*`、`Shared Dictionary*`）与 `lockfile`、`*-journal`、`Singleton*`。不单独监听（缓存写入频繁），随启动/定时/退出/手动快照。`validateVaultDir` 也拒绝把保险库放到 userData 目录内；状态接口新增 `userDataDir`。
+- 内置默认值对齐当前常用配置：`autoSummarize` 默认 true、`backupKeep` 默认 10、`backupIntervalMinutes` 默认 30、`cleanupDays` 默认 7；handoff 的 `thresholdTokens` 默认 0（只按比例阈值触发，原 80000）。已有的 `hub-settings.json` / `handoff.json` 显式覆盖值不受影响；profile 里手写的本机路径不写入默认值。`index.js` 配置 schema 的 `backup` 增加 `userDataDir` 字段。
+- 测试：所有测试 harness 把 `userDataDir` 指到各自临时目录，避免扫描真实 AppData；更新默认值断言；新增 `resolveUserDataDir` 与 userData 快照/恢复测试。全量 83 条测试通过。
+
 ## 0.3.26 — 2026-12-17
 
 - 公开仓库前的脱敏版本：文档、注释与测试夹具不再包含个人机器的绝对路径、盘符、工作区名或特定本地插件目录名，示例改用占位符（`<DSH_HOME>`、`<WORKSPACE>`、`<vault>`）。

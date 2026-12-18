@@ -28,7 +28,7 @@ import sessionCleanup from './lib/session-cleanup-host.js'
 import instructions from './lib/instructions-host.js'
 import { createHubSettings, HUB_SETTING_FIELDS, HUB_SETTINGS_FILENAME } from './lib/hub-settings.js'
 import { readJsonBody, writeJson, isLoopbackRequest } from './lib/http-guards.js'
-import vaultHost from './lib/vault-host.js'
+import vaultHost, { resolveUserDataDir } from './lib/vault-host.js'
 
 export const name = 'dsh-memory-hub-local'
 
@@ -64,13 +64,14 @@ export const Config = z.object({
   handoff: z.object({
     enabled: z.boolean().default(true),
     thresholdRatio: z.number().default(0.5),
-    thresholdTokens: z.number().default(80000),
+    thresholdTokens: z.number().default(0),
     cooldownMs: z.number().default(600000),
-  }).default({ enabled: true, thresholdRatio: 0.5, thresholdTokens: 80000, cooldownMs: 600000 }),
+  }).default({ enabled: true, thresholdRatio: 0.5, thresholdTokens: 0, cooldownMs: 600000 }),
   // ---- 数据保险库：默认在用户主目录下（~/.dsh-memory-hub-backup），不在 DSH 安装目录里 ----
   backup: z.object({
     dir: z.string().default(''),
-  }).default({ dir: '' }),
+    userDataDir: z.string().default(''),
+  }).default({ dir: '', userDataDir: '' }),
 })
 
 function readPluginVersion() {
@@ -134,7 +135,7 @@ export function apply(ctx, config = {}) {
   const handoffConfig = {
     enabled: config.handoff?.enabled !== false,
     thresholdRatio: config.handoff?.thresholdRatio ?? 0.5,
-    thresholdTokens: config.handoff?.thresholdTokens ?? 80000,
+    thresholdTokens: config.handoff?.thresholdTokens ?? 0,
     cooldownMs: config.handoff?.cooldownMs ?? 600000,
     // 交接阈值等运行时覆盖写入与记忆同目录的 handoff.json
     settingsDir: memoryRootDir,
@@ -160,6 +161,7 @@ export function apply(ctx, config = {}) {
     notesDir: resolveNotesRoot(ctx, notesConfig.rootDir),
     dshHome: resolveDshHome(),
     vaultDir: typeof config.backup?.dir === 'string' ? config.backup.dir.trim() : '',
+    userDataDir: resolveUserDataDir(config.backup?.userDataDir),
     pluginVersion: readPluginVersion(),
     hubSettings,
     logger: ctx.logger,

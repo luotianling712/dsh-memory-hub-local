@@ -53,7 +53,7 @@ function mount(overrides = {}, services = {}) {
     memoryDir: memory,
     notes: { rootDir: notes },
     recall: { memoryDir: memory, notesDir: notes, ...(overrides.recall ?? {}) },
-    backup: { dir: join(root, 'vault') },
+    backup: { dir: join(root, 'vault'), userDataDir: join(root, 'userdata') },
   })
   return {
     root, memory, notes, dshHome, ...harness,

@@ -55,7 +55,7 @@ function mount(services = {}) {
   // 会话查看记录等宿主存储也落到临时目录，避免写进真实 ~/.dsh
   process.env.DSH_HOME = dshHome
   const harness = fakeCtx(services)
-  apply(harness.ctx, { memoryDir: memory, notes: { rootDir: notes }, recall: { memoryDir: memory, notesDir: notes }, backup: { dir: join(root, 'vault') } })
+  apply(harness.ctx, { memoryDir: memory, notes: { rootDir: notes }, recall: { memoryDir: memory, notesDir: notes }, backup: { dir: join(root, 'vault'), userDataDir: join(root, 'userdata') } })
   return { root, memory, notes, ...harness }
 }
 

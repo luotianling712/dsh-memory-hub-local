@@ -64,7 +64,7 @@ test('v0.3.25：notes.rootDir 指向不存在的盘时返回明确错误而不�
     apply(h.ctx, {
       memoryDir: memory,
       notes: { rootDir: `${missing}\\no-such-notes-dir` },
-      backup: { dir: join(root, 'vault') },
+      backup: { dir: join(root, 'vault'), userDataDir: join(root, 'userdata') },
       recall: { memoryDir: memory, notesDir: `${missing}\\no-such-notes-dir` },
     })
     const route = h.routes.find((r) => r.path === '/api/dsh-note')
@@ -78,7 +78,7 @@ test('v0.3.25：notes.rootDir 指向不存在的盘时返回明确错误而不�
     const okRoot = join(root, 'notes-ok')
     const h2 = fakeCtx()
     try {
-      apply(h2.ctx, { memoryDir: memory, notes: { rootDir: okRoot }, backup: { dir: join(root, 'vault') }, recall: { memoryDir: memory, notesDir: okRoot } })
+      apply(h2.ctx, { memoryDir: memory, notes: { rootDir: okRoot }, backup: { dir: join(root, 'vault'), userDataDir: join(root, 'userdata') }, recall: { memoryDir: memory, notesDir: okRoot } })
       const route2 = h2.routes.find((r) => r.path === '/api/dsh-note')
       const ok = await callRoute(route2, { url: `${route2.path}?action=list` })
       assert.equal(ok.status, 200)

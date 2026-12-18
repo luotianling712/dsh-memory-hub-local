@@ -44,7 +44,7 @@ function mount(services = {}) {
     memoryDir: join(root, 'memory'),
     notes: { rootDir: join(root, 'notes') },
     recall: { memoryDir: join(root, 'memory'), notesDir: join(root, 'notes') },
-    backup: { dir: join(root, 'vault') },
+    backup: { dir: join(root, 'vault'), userDataDir: join(root, 'userdata') },
   })
   return { root, dshHome, ...harness, restore: () => { if (oldEnv === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldEnv } }
 }

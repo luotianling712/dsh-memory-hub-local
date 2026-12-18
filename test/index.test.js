@@ -72,7 +72,7 @@ function mount(overrides = {}) {
     memoryDir: dirs.memory,
     notes: { rootDir: dirs.notes },
     recall: { memoryDir: dirs.memory, notesDir: dirs.notes, ...(overrides.recall ?? {}) },
-    backup: { dir: join(dirs.root, 'vault') },
+    backup: { dir: join(dirs.root, 'vault'), userDataDir: join(dirs.root, 'userdata') },
     ...overrides,
   })
   return { ...dirs, ctx, tools, listeners, routes, sections, agents }
@@ -152,7 +152,7 @@ test('notes.rootDir 为空时笔记库默认取工作目录下的 notes（此处
     memoryDir: dirs.memory,
     notes: { rootDir: dirs.notes },
     recall: { memoryDir: dirs.memory, notesDir: dirs.notes },
-    backup: { dir: join(dirs.root, 'vault') },
+    backup: { dir: join(dirs.root, 'vault'), userDataDir: join(dirs.root, 'userdata') },
   })
   const writeNote = tools.find((t) => t.name === 'note_write')
   assert.ok(writeNote, 'note_write 应注册')

@@ -60,4 +60,6 @@
 `lib/auto-handoff-host.js`、`lib/recall-check-host.js`、
 `lib/instructions-host.js`、`lib/hub-settings.js`、`lib/http-guards.js`、
 `lib/vault-host.js`（v0.3.21 数据保险库；v0.3.25 默认目录改为 OS 每用户数据目录
-`defaultVaultDir()` + 可写/路径校验 + `set-dir` 动作 + 状态字段 `dirSource/configuredDir/writable/dirError`）。
+`defaultVaultDir()` + 可写/路径校验 + `set-dir` 动作 + 状态字段 `dirSource/configuredDir/writable/dirError`；
+v0.3.27 新增 `desktop-userdata` 数据集与 `resolveUserDataDir()`（跳过 Chromium 缓存目录与锁文件，
+不单独监听；`userDataDir` 进入校验与状态；`index.js` 的 `backup` schema 增加 `userDataDir`）。

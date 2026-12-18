@@ -106,9 +106,9 @@ handoff:
 
 一次 DSH 升级事故中，安装程序覆盖了 DSH 安装目录，而 `~/.dsh`（Junction）指向其中的 `dsh` 目录，记忆库连同会话一起被清空。记忆中枢自带的数据保险库现在会把这些数据自动快照到升级覆盖不到的位置：
 
-- **快照范围**（v0.3.21 起覆盖整个 `DSH_HOME`，排除可重建/缓存/大二进制）：记忆根目录（各作用域桶、`.history` 旧版本、`hub-settings.json` / `handoff.json`）、笔记目录、用户全局 `~/.dsh/AGENTS.md` 与 `~/.agents/AGENTS.md`（存在时）、`sessions/`、`storages/`、`attachments/`、`profiles/`（不含 `node_modules`）、顶层凭据与设置，以及 `DSH_HOME` 下其余非缓存的配置/状态文件。不备份：已单独覆盖的目录（`sessions/`、`storages/`、`attachments/`、`profiles/`）、`cache/`、`plugins/`、任意 `node_modules`、`*.log`、`data/` 下的 `bin/` 与 `cache.db`；`memory` 根级的 `audit.jsonl` / `search-usage.jsonl` 仍不进快照。
+- **快照范围**（v0.3.21 起覆盖整个 `DSH_HOME`，排除可重建/缓存/大二进制）：记忆根目录（各作用域桶、`.history` 旧版本、`hub-settings.json` / `handoff.json`）、笔记目录、用户全局 `~/.dsh/AGENTS.md` 与 `~/.agents/AGENTS.md`（存在时）、`sessions/`、`storages/`、`attachments/`、`profiles/`（不含 `node_modules`）、顶层凭据与设置，以及 `DSH_HOME` 下其余非缓存的配置/状态文件。不备份：已单独覆盖的目录（`sessions/`、`storages/`、`attachments/`、`profiles/`）、`cache/`、`plugins/`、任意 `node_modules`、`*.log`、`data/` 下的 `bin/` 与 `cache.db`；`memory` 根级的 `audit.jsonl` / `search-usage.jsonl` 仍不进快照。**v0.3.27 另含 `desktop-userdata`**：桌面端 Electron userData（默认 Windows `%APPDATA%\@deepseek-ai\dsh-desktop`、macOS `~/Library/Application Support/@deepseek-ai/dsh-desktop`、Linux `$XDG_CONFIG_HOME/@deepseek-ai/dsh-desktop`；可用 `backup.userDataDir` 或环境变量 `DSH_DESKTOP_USER_DATA_DIR` 覆盖），备份设置/语言缓存/Cookies/Local Storage/plugin-operations 等小状态，跳过 Chromium 缓存与着色器目录（`Cache*`、`Code Cache*`、`GPUCache*`、`GPUPersistentCache*`、`GrShaderCache*`、`ShaderCache*`、`Dawn*Cache*`、`Shared Dictionary*`）及 `lockfile`、`*-journal`、`Singleton*`；不单独监听，随启动/定时/退出/手动快照带上变化。运行中被 Chromium 独占的文件（如正在使用的 `Cookies`）记入 manifest 的 `optionalSkippedFiles` 与状态 `lastOptionalSkipped`，不让整份快照变成 `complete=false`；`LOCK` 文件直接跳过（v0.3.28）。
 - **快照位置**（v0.3.25 起）：默认在每用户数据目录，与盘符 / DSH_HOME 位置无关——Windows `%LOCALAPPDATA%\dsh-memory-hub\vault\`、macOS `~/Library/Application Support/dsh-memory-hub/vault/`、Linux `$XDG_DATA_HOME/dsh-memory-hub/vault/`（缺省 `~/.local/share`）；都在 DSH 安装目录与 `$DSH_HOME` 之外。可用插件配置 `backup.dir`、环境变量 `DSH_MEMORY_HUB_VAULT_DIR`，或面板「数据保险库」→「存储位置」修改（支持 `~`）；想把保险库放到另一块盘，就在 profile 里显式写 `backup.dir`，升级后想沿用旧目录也可以继续指向它。启动时校验目录：空/相对路径、盘符根、等于或位于记忆库/笔记库/DSH_HOME 内的目录会被拒绝；不可写时状态与面板显示 `lastError` 并停用备份，不静默换位置。换机时把旧保险库目录拷到新机可写位置，在「存储位置」填入该路径即可接管旧快照。
-- **触发**：启动时、记忆/笔记目录变化后 1.5 秒（`fs.watch` 防抖）、每 `backupIntervalMinutes` 分钟（默认 5）以及面板「立即备份」。内容没变不重复写；保留最近 `backupKeep` 份（默认 30）；注入审计流水 `audit.jsonl` / `search-usage.jsonl` 不进快照。
+- **触发**：启动时、记忆/笔记目录变化后 1.5 秒（`fs.watch` 防抖）、每 `backupIntervalMinutes` 分钟（默认 30）以及面板「立即备份」。内容没变不重复写；保留最近 `backupKeep` 份（默认 10）；注入审计流水 `audit.jsonl` / `search-usage.jsonl` 不进快照。
 - **v0.3.22 补充**：`sessions` / `storages` / `attachments` 也有递归监听（`DSH_HOME` 顶层与 `profiles` 两级为非递归监听），这些非记忆目录的变更最多约每 2 分钟合并成一份 `change` 快照；正常退出时同步补拍 `exit` 快照。快照中的未变文件跨快照用硬链接去重。
 - **读取失败与完整性**：单文件最多重试 3 次；仍失败则写入 `complete:false` + `skippedFiles`（不再静默略过）。`status()` 提供 `lastSuccessAtMs`、`lastComplete`、`lastSkipped` 等字段供面板/接口检查。
 - **自动恢复**：启动时若记忆目录里没有任何 `.md` 且初始化标记 `.memory-hub-vault.json` 不存在（升级清空 / 整目录误删），自动从最新同路径快照恢复。恢复 memory 的全部文件；缺失的全局 AGENTS.md 只补不覆盖已有文件；笔记只在目录完全为空时恢复（不覆盖现有笔记）。用户主动 `memory_delete_all` 后标记仍在，不会自动复活被删记忆。
@@ -142,7 +142,7 @@ handoff:
 
 ## 运行时设置
 
-面板可调项存在 `<记忆根>/hub-settings.json`（只存显式覆盖值），保存后立即生效。profile 配置里同名/同义的字段是默认值：没保存过覆盖值时生效值与界面都跟随 profile，点「恢复默认」删掉覆盖值后也回到 profile 值，profile 没写才回到内置默认。`enableUserScope`、`autoSummarizeMaxTokens`、`recall.enabled` / `injectReminder` / `dedupe` 即按此规则接入（v0.3.24）。
+面板可调项存在 `<记忆根>/hub-settings.json`（只存显式覆盖值），保存后立即生效。profile 配置里同名/同义的字段是默认值：没保存过覆盖值时生效值与界面都跟随 profile，点「恢复默认」删掉覆盖值后也回到 profile 值，profile 没写才回到内置默认。`enableUserScope`、`autoSummarizeMaxTokens`、`recall.enabled` / `injectReminder` / `dedupe` 即按此规则接入（v0.3.24）。内置默认在 v0.3.27 对齐当前常用配置：`autoSummarize` 为 true、`backupKeep` 为 10、`backupIntervalMinutes` 为 30、`cleanupDays` 为 7；handoff 的 `thresholdTokens` 内置默认为 0（只按比例阈值触发）。
 
 - 记忆页「设置」：`maxBytes`、`enableUserScope`、`minImportance`、`staleAfterDays`、`autoSummarize`、`autoSummarizeMaxMemories`、`autoSummarizeMaxTokens`、`importSources`、`memoryBodyChars`、`memoryDescriptionChars`、`memoryTitleChars`、`memoryKeywordCount`、`memoryKeywordChars`、`snapshotLimit`。
 - 会话页底部「会话设置」：`cleanupDays`、`sessionListLimit`。
@@ -150,7 +150,7 @@ handoff:
 - 交接页：`handoff.json` 里的 `enabled` / `thresholdRatio` / `thresholdTokens` / `cooldownMs`（profile 配置作默认）。
 - 设置页：`recallReportLimit`、`recallEnabled`、`recallInjectReminder`、`recallDedupe`。`recallEnabled` 只关每轮与压缩时点的自动自检，手动 `recall_check` 工具仍可用；`recallInjectReminder` 关闭时仍写报告但不注入提醒。
 
-路径类：`backup.dir`（保险库目录）可在数据保险库卡片的「存储位置」里改——保存会写入 profile 配置并重载插件，旧快照留在原处不自动搬，填一个拷过来的旧保险库目录即可接管；`memoryDir`、`recall.memoryDir/notesDir` 仍只在 profile 配置 / 环境变量里设置；`notes.rootDir` 仍由笔记设置面板的既有「笔记库目录」入口管理。`notes.rootDir` 指向的盘符不存在时（例如把 profile 带到没有该盘的机器），笔记页会报明确错误而不是显示空库，去「笔记设置」改成当前机器的目录即可。
+路径类：`backup.dir`（保险库目录）可在数据保险库卡片的「存储位置」里改——保存会写入 profile 配置并重载插件，旧快照留在原处不自动搬，填一个拷过来的旧保险库目录即可接管；`backup.userDataDir`（v0.3.27，桌面端 userData 目录）默认按平台 AppData 推导，也可在 profile 配置或 `DSH_DESKTOP_USER_DATA_DIR` 里显式指定；`memoryDir`、`recall.memoryDir/notesDir` 仍只在 profile 配置 / 环境变量里设置；`notes.rootDir` 仍由笔记设置面板的既有「笔记库目录」入口管理。`notes.rootDir` 指向的盘符不存在时（例如把 profile 带到没有该盘的机器），笔记页会报明确错误而不是显示空库，去「笔记设置」改成当前机器的目录即可。
 
 ## 从旧三插件迁移
 

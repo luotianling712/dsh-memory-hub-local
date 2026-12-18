@@ -45,7 +45,7 @@ function mount(services = {}) {
     memoryDir: join(root, 'memory'),
     notes: { rootDir: join(root, 'notes') },
     recall: { memoryDir: join(root, 'memory'), notesDir: join(root, 'notes') },
-    backup: { dir: join(root, 'vault') },
+    backup: { dir: join(root, 'vault'), userDataDir: join(root, 'userdata') },
   })
   return {
     root, dshHome, ...harness,
@@ -246,7 +246,7 @@ test('体验设置路由：GET 返回默认值与范围，POST 保存、非法�
     assert.equal(get1.status, 200)
     assert.equal(get1.body.ok, true)
     assert.equal(get1.body.values.memoryBodyChars, 2000)
-    assert.equal(get1.body.values.cleanupDays, 30)
+    assert.equal(get1.body.values.cleanupDays, 7)
     assert.equal(get1.body.fields.cleanupDays.max, 3650)
 
     const bad = await callRoute(route, { method: 'POST', body: { patch: { memoryBodyChars: 5 } } })
@@ -265,7 +265,7 @@ test('体验设置路由：GET 返回默认值与范围，POST 保存、非法�
 
     const reset = await callRoute(route, { method: 'POST', body: { patch: { cleanupDays: null } } })
     assert.equal(reset.status, 200)
-    assert.equal(reset.body.values.cleanupDays, 30)
+    assert.equal(reset.body.values.cleanupDays, 7)
   } finally {
     h.restore()
   }
@@ -302,7 +302,7 @@ test('体验设置 cleanupDays 作为清理默认天数（不传 days 时生效�
 
     const before = await callRoute(cleanup)
     assert.equal(before.status, 200)
-    assert.equal(before.body.days, 30)
+    assert.equal(before.body.days, 7)
     assert.deepEqual(before.body.items, [])
 
     const saved = await callRoute(settings, { method: 'POST', body: { patch: { cleanupDays: 1 } } })
@@ -354,7 +354,7 @@ test('旧版 memory/settings.json 迁移进 hub-settings.json 并改名留档', 
   process.env.DSH_HOME = dshHome
   try {
     const h = fakeCtx()
-    apply(h.ctx, { memoryDir, notes: { rootDir: notesDir }, backup: { dir: join(root, 'vault') } })
+    apply(h.ctx, { memoryDir, notes: { rootDir: notesDir }, backup: { dir: join(root, 'vault'), userDataDir: join(root, 'userdata') } })
     const hub = JSON.parse(readFileSync(join(memoryDir, 'hub-settings.json'), 'utf8'))
     assert.equal(hub.minImportance, 2)
     assert.equal(hub.autoSummarize, true)

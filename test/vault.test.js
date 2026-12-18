@@ -8,7 +8,7 @@ import {
 import { join, resolve } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { apply } from '../index.js'
-import { apply as vaultApply, VAULT_MARKER_FILENAME, createVault, listFilesRecursive, resolveVaultDir, validateVaultDir, vaultDirSource } from '../lib/vault-host.js'
+import { apply as vaultApply, VAULT_MARKER_FILENAME, createVault, listFilesRecursive, resolveUserDataDir, resolveVaultDir, validateVaultDir, vaultDirSource } from '../lib/vault-host.js'
 
 function fakeCtx() {
   const tools = []
@@ -45,11 +45,13 @@ function makeWorld() {
   const dshHome = join(root, 'dsh-home')
   const agentsHome = join(root, 'agents-home')
   const vault = join(root, 'vault')
+  const userData = join(root, 'userdata')
   mkdirSync(memory, { recursive: true })
   mkdirSync(notes, { recursive: true })
   mkdirSync(dshHome, { recursive: true })
   mkdirSync(agentsHome, { recursive: true })
-  return { root, memory, notes, dshHome, agentsHome, vault, oldHg: process.env.DSH_HOME, oldAg: process.env.DSH_AGENTS_HOME }
+  mkdirSync(userData, { recursive: true })
+  return { root, memory, notes, dshHome, agentsHome, vault, userData, oldHg: process.env.DSH_HOME, oldAg: process.env.DSH_AGENTS_HOME }
 }
 
 function useWorldEnv(world) {
@@ -70,7 +72,7 @@ function mount(world, extra = {}) {
   apply(harness.ctx, {
     memoryDir: world.memory,
     notes: { rootDir: world.notes },
-    backup: { dir: world.vault },
+    backup: { dir: world.vault, userDataDir: world.userData },
     recall: { memoryDir: world.memory, notesDir: world.notes },
     ...extra,
   })
@@ -420,8 +422,8 @@ test('设置接口暴露保险库开关/份数/间隔并可保存；关闭后启
       const settings = h1.routes.find((r) => r.path === '/api/memory-hub/settings')
       const get = await callRoute(settings)
       assert.equal(get.body.values.backupEnabled, true)
-      assert.equal(get.body.values.backupKeep, 30)
-      assert.equal(get.body.values.backupIntervalMinutes, 5)
+      assert.equal(get.body.values.backupKeep, 10)
+      assert.equal(get.body.values.backupIntervalMinutes, 30)
       const saved = await callRoute(settings, { method: 'POST', body: { patch: { backupEnabled: false, backupKeep: 12 } } })
       assert.equal(saved.status, 200)
       assert.equal(saved.body.values.backupKeep, 12)
@@ -797,6 +799,85 @@ test('v0.3.25：set-dir 校验目标并写入 profile backup.dir（保留其它�
     assert.equal(r.status, 400)
   } finally {
     dispose(h)
+    restoreEnv(world)
+    rmSync(world.root, { recursive: true, force: true })
+  }
+})
+
+test('v0.3.27：resolveUserDataDir 默认位置按平台、配置与环境变量覆盖', () => {
+  assert.equal(
+    resolveUserDataDir('', { platform: 'win32', env: { APPDATA: 'C:\\Users\\alice\\AppData\\Roaming' }, homedir: 'C:\\Users\\alice' }),
+    'C:\\Users\\alice\\AppData\\Roaming\\@deepseek-ai\\dsh-desktop',
+  )
+  assert.equal(
+    resolveUserDataDir('', { platform: 'win32', env: {}, homedir: 'C:\\Users\\alice' }),
+    'C:\\Users\\alice\\AppData\\Roaming\\@deepseek-ai\\dsh-desktop',
+  )
+  assert.equal(
+    resolveUserDataDir('', { platform: 'darwin', env: {}, homedir: '/Users/alice' }),
+    '/Users/alice/Library/Application Support/@deepseek-ai/dsh-desktop',
+  )
+  assert.equal(
+    resolveUserDataDir('', { platform: 'linux', env: {}, homedir: '/home/alice' }),
+    '/home/alice/.config/@deepseek-ai/dsh-desktop',
+  )
+  assert.equal(
+    resolveUserDataDir('', { platform: 'linux', env: { XDG_CONFIG_HOME: '/data/config' }, homedir: '/home/alice' }),
+    '/data/config/@deepseek-ai/dsh-desktop',
+  )
+  assert.equal(
+    resolveUserDataDir('', { platform: 'linux', env: { DSH_DESKTOP_USER_DATA_DIR: '~/override' }, homedir: '/home/alice' }),
+    '/home/alice/override',
+  )
+  assert.equal(
+    resolveUserDataDir('~/explicit', { platform: 'linux', env: { DSH_DESKTOP_USER_DATA_DIR: '~/override' }, homedir: '/home/alice' }),
+    '/home/alice/explicit',
+  )
+})
+
+test('v0.3.27：桌面端 userData 进保险库（跳过 Chromium 缓存与锁文件），手动恢复写回', async () => {
+  const world = makeWorld()
+  try {
+    writeMemory(world, 'alpha', 'ALPHA BODY')
+    mkdirSync(join(world.userData, 'desktop'), { recursive: true })
+    writeFileSync(join(world.userData, 'desktop', 'settings.json'), '{"v":1}\n')
+    writeFileSync(join(world.userData, 'Preferences'), '{}')
+    mkdirSync(join(world.userData, 'Network'), { recursive: true })
+    writeFileSync(join(world.userData, 'Network', 'Cookies'), 'COOKIES-V1')
+    mkdirSync(join(world.userData, 'Local Storage'), { recursive: true })
+    writeFileSync(join(world.userData, 'Local Storage', 'leveldb'), 'LOCAL-V1')
+    mkdirSync(join(world.userData, 'Cache'), { recursive: true })
+    writeFileSync(join(world.userData, 'Cache', 'data_0'), 'CACHE')
+    mkdirSync(join(world.userData, 'GPUCache.clean-1'), { recursive: true })
+    writeFileSync(join(world.userData, 'GPUCache.clean-1', 'data_0'), 'GPU')
+    mkdirSync(join(world.userData, 'Code Cache', 'js'), { recursive: true })
+    writeFileSync(join(world.userData, 'Code Cache', 'js', 'x'), 'CODE')
+    writeFileSync(join(world.userData, 'lockfile'), '')
+    assert.equal(validateVaultDir(join(world.userData, 'vault'), { userDataDir: world.userData }).ok, false)
+
+    const h = mount(world)
+    try {
+      const ids = snapshotIds(world)
+      const manifest = JSON.parse(readFileSync(join(world.vault, 'snapshots', ids[0], 'manifest.json'), 'utf8'))
+      const files = manifest.files.filter((f) => f.dataset === 'desktop-userdata').map((f) => f.path).sort()
+      assert.deepEqual(files, ['Local Storage/leveldb', 'Network/Cookies', 'Preferences', 'desktop/settings.json'])
+      const info = manifest.datasets.find((d) => d.id === 'desktop-userdata')
+      assert.equal(info.source, world.userData)
+      const get = await callRoute(vaultRoute(h))
+      assert.equal(get.body.userDataDir, world.userData)
+
+      // 改动后手动恢复最新快照 → 写回旧值；被跳过的缓存不在快照里，不会被删
+      writeFileSync(join(world.userData, 'desktop', 'settings.json'), '{"v":2}\n')
+      writeFileSync(join(world.userData, 'Network', 'Cookies'), 'COOKIES-V2')
+      const res = await callRoute(vaultRoute(h), { method: 'POST', body: { action: 'restore' } })
+      assert.equal(res.status, 200)
+      assert.equal(readFileSync(join(world.userData, 'desktop', 'settings.json'), 'utf8'), '{"v":1}\n')
+      assert.equal(readFileSync(join(world.userData, 'Network', 'Cookies'), 'utf8'), 'COOKIES-V1')
+      assert.equal(readFileSync(join(world.userData, 'Cache', 'data_0'), 'utf8'), 'CACHE')
+    } finally {
+      dispose(h)
+    }
+  } finally {
     restoreEnv(world)
     rmSync(world.root, { recursive: true, force: true })
   }
