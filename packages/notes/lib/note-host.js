@@ -27,6 +27,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { isLoopbackRequest, readJsonBody as readGuardJsonBody, writeJson } from 'dsh-memory-hub-core/http-guards'
 import { recordRecallWrite } from 'dsh-memory-hub-core/recall-usage'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { resolveMemoryRoot } from 'dsh-memory-hub-core/runtime'
+import { searchKnowledge } from 'dsh-memory-hub-core/knowledge'
+import { collectKnowledgeDocs } from './knowledge-host.js'
 
 /**
  * Convert the compact spec style (`{ field: { type, required, ... } }`) into
@@ -66,8 +70,8 @@ function defineTool(options) {
       schema: specToSchema(options.output.schema),
       render: (args, value) => options.output.render(args, value),
     },
-    async execute(args) {
-      return options.execute(args)
+    async execute(args, exec) {
+      return options.execute(args, exec)
     },
   }
 }
@@ -102,6 +106,17 @@ function parseTags(value) {
     .filter((tag) => tag !== '')
 }
 
+/** Parse a trigger/keyword list from either an array or an inline `[a, b]` frontmatter value. */
+function parseTriggerList(value) {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => typeof item === 'string')
+      .map((item) => item.replace(/\s+/g, ' ').trim())
+      .filter((item) => item !== '')
+  }
+  return parseTags(value).map((item) => item.replace(/\s+/g, ' ').trim()).filter((item) => item !== '')
+}
+
 /** First non-empty, non-frontmatter line of a body, used as a fallback title. */
 function titleFromBody(body) {
   for (const line of body.split('\n')) {
@@ -124,10 +139,26 @@ function parseNote(id, raw) {
     }
   }
   const fields = {}
-  for (const line of head.split('\n')) {
+  let listKey = null
+  for (const rawLine of head.split('\n')) {
+    const line = rawLine.replace(/\r$/, '')
+    const item = /^\s+-\s+(.*)$/.exec(line)
+    if (item !== null && listKey !== null) {
+      if (!Array.isArray(fields[listKey])) fields[listKey] = []
+      fields[listKey].push(item[1].trim())
+      continue
+    }
     const at = line.indexOf(':')
     if (at <= 0) continue
-    fields[line.slice(0, at).trim()] = line.slice(at + 1).trim()
+    const key = line.slice(0, at).trim()
+    const value = line.slice(at + 1).trim()
+    if (value === '' && (key === 'triggers' || key === 'tags')) {
+      fields[key] = []
+      listKey = key
+    } else {
+      fields[key] = value
+      listKey = null
+    }
   }
   const content = body
   let sources = []
@@ -140,6 +171,7 @@ function parseNote(id, raw) {
     id,
     title: fields.title || titleFromBody(content) || id,
     tags: parseTags(fields.tags),
+    triggers: parseTriggerList(fields.triggers),
     created: fields.created || '',
     updated: fields.updated || '',
     pinned: fields.pinned === 'true',
@@ -153,10 +185,17 @@ function parseNote(id, raw) {
 function serializeNote(note) {
   const oneLine = (value) => String(value ?? '').replace(/\r?\n/g, ' ').trim()
   const tags = note.tags.map((tag) => oneLine(tag)).filter((tag) => tag !== '')
+  const triggers = parseTriggerList(note.triggers)
+  const triggerLines = triggers.length === 0
+    ? []
+    : triggers.some((item) => /[,\[\]]/.test(item))
+      ? ['triggers:', ...triggers.map((item) => '  - ' + oneLine(item))]
+      : ['triggers: [' + triggers.join(', ') + ']']
   const front = [
     '---',
     'title: ' + oneLine(note.title || '未命名笔记'),
     'tags: [' + tags.join(', ') + ']',
+    ...triggerLines,
     'created: ' + oneLine(note.created || new Date().toISOString()),
     'updated: ' + oneLine(note.updated || new Date().toISOString()),
     'pinned: ' + (note.pinned ? 'true' : 'false'),
@@ -392,6 +431,7 @@ async function createNote(root, input) {
     id: folder ? folder + '/' + candidate : candidate,
     title,
     tags: Array.isArray(input.tags) ? input.tags : parseTags(String(input.tags ?? '')),
+    triggers: parseTriggerList(input.triggers),
     created: now,
     updated: now,
     pinned: input.pinned === true,
@@ -417,6 +457,7 @@ async function updateNote(root, input) {
       title: typeof input.title === 'string' ? input.title : current.title,
       content: typeof input.content === 'string' ? input.content : current.content,
       tags: Array.isArray(input.tags) ? input.tags : parseTags(String(input.tags ?? current.tags.join(','))),
+      triggers: input.triggers !== undefined ? parseTriggerList(input.triggers) : (current.triggers ?? []),
       pinned: typeof input.pinned === 'boolean' ? input.pinned : current.pinned,
       starred: typeof input.starred === 'boolean' ? input.starred : current.starred,
       updated: typeof input.updated === 'string' && input.updated !== '' ? input.updated : new Date().toISOString(),
@@ -430,7 +471,7 @@ async function updateNote(root, input) {
 }
 
 function noteRevision(note) {
-  return createHash('sha256').update(JSON.stringify([note.title, note.content, note.tags])).digest('hex')
+  return createHash('sha256').update(JSON.stringify([note.title, note.content, note.tags, note.triggers ?? []])).digest('hex')
 }
 
 /** Read exact durable assistant text, including messages outside the current compacted surface. */
@@ -515,8 +556,8 @@ async function sessionMarkdown(ctx, sessionId) {
   return { title: (seed === '' ? '会话摘录' : seed) + ' · 会话摘录', content }
 }
 
-/** Register the note_* tools the Agent can call. */
-function buildTools(ctx, root) {
+/** Register the note_* tools plus the unified knowledge_search tool. */
+function buildTools(ctx, root, knowledgeRoots = {}, hubRuntime = undefined) {
   return [
     defineTool({
       name: 'note_search',
@@ -543,6 +584,7 @@ function buildTools(ctx, root) {
                   id: { type: 'string' },
                   title: { type: 'string' },
                   tags: { type: 'array', items: { type: 'string' } },
+                  triggers: { type: 'array', items: { type: 'string' } },
                   updated: { type: 'string' },
                   snippet: { type: 'string' },
                 },
@@ -567,7 +609,7 @@ function buildTools(ctx, root) {
         const needle = query.toLowerCase()
         const hits = []
         for (const note of notes) {
-          const haystack = (note.title + '\n' + note.content).toLowerCase()
+          const haystack = (note.title + '\n' + note.triggers.join('\n') + '\n' + note.tags.join('\n') + '\n' + note.content).toLowerCase()
           const at = haystack.indexOf(needle)
           if (at === -1) continue
           const plain = note.content.replace(/\s+/g, ' ')
@@ -577,6 +619,7 @@ function buildTools(ctx, root) {
             id: note.id,
             title: note.title,
             tags: note.tags,
+            triggers: note.triggers,
             updated: note.updated,
             snippet: (inBody === -1 ? note.title : plain.slice(from, from + 120)).trim(),
           })
@@ -605,6 +648,7 @@ function buildTools(ctx, root) {
                 id: { type: 'string' },
                 title: { type: 'string' },
                 tags: { type: 'array', items: { type: 'string' } },
+                triggers: { type: 'array', items: { type: 'string' } },
                 created: { type: 'string' },
                 updated: { type: 'string' },
                 pinned: { type: 'boolean' },
@@ -649,6 +693,11 @@ function buildTools(ctx, root) {
           items: { type: 'string' },
           description: '标签列表（可选）',
         },
+        triggers: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '触发场景词（可选；写入 frontmatter triggers，供 knowledge_search 按场景直接命中）',
+        },
       },
       output: {
         schema: {
@@ -683,6 +732,7 @@ function buildTools(ctx, root) {
             title: args.title,
             content: args.content,
             tags: args.tags,
+            triggers: args.triggers,
           })
           try { recordRecallWrite(`${args.title ?? ''}\n${args.content ?? ''}`, 'note') } catch {}
           return { ok: true, id: created.id, title: created.title, path: await notePath(root, created.id) }
@@ -715,6 +765,7 @@ function buildTools(ctx, root) {
                   id: { type: 'string' },
                   title: { type: 'string' },
                   tags: { type: 'array', items: { type: 'string' } },
+                  triggers: { type: 'array', items: { type: 'string' } },
                   updated: { type: 'string' },
                   excerpt: { type: 'string' },
                 },
@@ -741,9 +792,106 @@ function buildTools(ctx, root) {
             id: note.id,
             title: note.title,
             tags: note.tags,
+            triggers: note.triggers,
             updated: note.updated,
             excerpt: excerptOf(note.content, note.title),
           })),
+        }
+      },
+    }),
+    defineTool({
+      name: 'knowledge_search',
+      description:
+        '统一检索本地知识：持久记忆（memory）+ 笔记（note）+ 技能文档与 references（skill）。用户问“我之前记过…”“查一下笔记”“哪个 skill 讲过…”或需要跨记忆/笔记/技能找事实时先用它；按标题、frontmatter triggers、标签、别名词与正文 BM25 打分，精确别名加权。命中后按 readWith 取全文：memory_read(name, scope) / note_read(id) / skill(name) / read(path)。',
+      parameters: {
+        query: { type: 'string', required: true, description: '要查的场景词、关键词、标识符或一句话（中文按二元组切分，英文按词切分）' },
+        limit: { type: 'number', description: '最多返回多少条，默认 8，最大 30' },
+        kind: { type: 'string', enum: ['all', 'memory', 'note', 'skill', 'skill_reference'], description: '只查某一类（默认 all；skill 只含 SKILL.md 主文档，参考文档用 skill_reference）' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ok: { type: 'boolean', required: true },
+            error: { type: 'string' },
+            query: { type: 'string', required: true },
+            searched: { type: 'number', required: true },
+            hits: {
+              type: 'array',
+              required: true,
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  kind: { type: 'string', required: true },
+                  id: { type: 'string', required: true },
+                  title: { type: 'string', required: true },
+                  summary: { type: 'string' },
+                  snippet: { type: 'string', required: true },
+                  score: { type: 'number', required: true },
+                  readWith: { type: 'string' },
+                  scope: { type: 'string' },
+                  type: { type: 'string' },
+                  pinned: { type: 'boolean' },
+                  tags: { type: 'array', items: { type: 'string' } },
+                  triggers: { type: 'array', items: { type: 'string' } },
+                  path: { type: 'string' },
+                  skill: { type: 'string' },
+                  reference: { type: 'string' },
+                  updated: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        render: (_args, value) => {
+          if (value.ok !== true) return text('[failed] ' + (value.error ?? '检索失败'))
+          const hits = value.hits ?? []
+          if (hits.length === 0) return text('[ok] 没有命中「' + value.query + '」（共检索 ' + value.searched + ' 条）')
+          const lines = hits.map((hit) => {
+            const head = '- [' + hit.kind + '] ' + hit.title + '（id: ' + hit.id + '）· score ' + hit.score
+            const meta = []
+            if (hit.kind === 'memory') meta.push((hit.scope ?? 'project') + (hit.type ? '/' + hit.type : ''))
+            if (hit.pinned === true) meta.push('📌')
+            if (hit.triggers?.length) meta.push('triggers: ' + hit.triggers.join(' / '))
+            if (hit.tags?.length) meta.push('tags: ' + hit.tags.join(', '))
+            let hint
+            if (hit.readWith === 'memory_read') hint = 'memory_read(name: "' + hit.id + '", scope: "' + (hit.scope ?? 'project') + '")'
+            else if (hit.readWith === 'note_read') hint = 'note_read(id: "' + hit.id + '")'
+            else if (hit.readWith === 'skill') hint = 'skill(name: "' + hit.id + '")'
+            else hint = 'read(path: "' + (hit.path ?? '') + '")'
+            return [
+              head,
+              meta.length > 0 ? '  ' + meta.join(' · ') : '',
+              hit.summary ? '  ' + hit.summary : '',
+              hit.snippet && hit.snippet !== hit.summary ? '  …' + hit.snippet.replace(/^…/, '').replace(/…$/, '') : '',
+              '  → ' + hint,
+            ].filter((line) => line !== '').join('\n')
+          })
+          return text('[ok] 命中 ' + hits.length + ' 条（共检索 ' + value.searched + ' 条）\n' + lines.join('\n'))
+        },
+      },
+      async execute(args, exec) {
+        const query = String(args.query ?? '').trim()
+        try {
+          if (query === '') return { ok: false, error: 'query 必须是非空字符串', query: '', searched: 0, hits: [] }
+          const limit = Number.isFinite(args.limit) ? Math.max(1, Math.min(30, Math.floor(args.limit))) : 8
+          const kind = typeof args.kind === 'string' && args.kind !== 'all' ? args.kind : undefined
+          const values = typeof hubRuntime?.settings?.values === 'function' ? hubRuntime.settings.values() : {}
+          const cwd = exec?.agent?.session?.header?.cwd
+          const notes = await readVault(root)
+          const docs = await collectKnowledgeDocs({
+            notes,
+            memoryRoot: knowledgeRoots.memoryRoot ?? '',
+            skillsRoot: knowledgeRoots.skillsRoot ?? '',
+            cwd: typeof cwd === 'string' ? cwd : '',
+            includeUser: values.enableUserScope !== false,
+          })
+          const hits = searchKnowledge(docs, query, { limit, ...(kind !== undefined ? { kinds: [kind] } : {}) })
+          return { ok: true, query, searched: docs.length, hits }
+        } catch (error) {
+          return { ok: false, error: errorMessage(error), query, searched: 0, hits: [] }
         }
       },
     }),
@@ -793,6 +941,7 @@ async function handleApi(ctx, root, req, res) {
             id: note.id,
             title: note.title,
             tags: note.tags,
+            triggers: note.triggers,
             created: note.created,
             updated: note.updated,
             pinned: note.pinned,
@@ -804,6 +953,26 @@ async function handleApi(ctx, root, req, res) {
           })),
           tags: [...tags.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
           todos: collectTodos(notes),
+        })
+        return
+      }
+      case 'index': {
+        // v2.5.0：自动生成的笔记索引（来自 frontmatter triggers），不再依赖手维护的 note-index 表。
+        const notes = await readVault(root)
+        const rows = notes.map((note) => ({
+          id: note.id,
+          title: note.title,
+          triggers: note.triggers,
+          tags: note.tags,
+          updated: note.updated,
+          pinned: note.pinned,
+        }))
+        writeJson(res, 200, {
+          ok: true,
+          root,
+          total: rows.length,
+          missing: rows.filter((row) => row.triggers.length === 0).map((row) => row.id),
+          rows,
         })
         return
       }
@@ -993,6 +1162,12 @@ async function handleApi(ctx, root, req, res) {
 
 export function apply(ctx, config = {}) {
   const root = resolveRoot(ctx, config)
+  const knowledgeRoots = {
+    memoryRoot: resolveMemoryRoot(typeof config.memoryDir === 'string' ? config.memoryDir : undefined),
+    skillsRoot: typeof config.skillsDir === 'string' && config.skillsDir.trim() !== ''
+      ? resolve(config.skillsDir)
+      : join(resolveDshHome(), 'skills'),
+  }
   // One owner serializes API writes and model writes so append/link updates cannot lose each other.
   let pending = Promise.resolve()
   const withVault = (operation) => {
@@ -1002,9 +1177,9 @@ export function apply(ctx, config = {}) {
   }
 
   ctx.effect(() => {
-    const disposers = buildTools(ctx, root).map((tool) => {
+    const disposers = buildTools(ctx, root, knowledgeRoots, config.hubRuntime).map((tool) => {
       const execute = tool.execute
-      tool.execute = (args) => withVault(() => execute(args))
+      tool.execute = (args, exec) => withVault(() => execute(args, exec))
       return ctx.tools.register(tool)
     })
     return () => {

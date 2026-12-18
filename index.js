@@ -340,7 +340,7 @@ export async function apply(ctx, config = {}) {
     }, moduleEnabled('autoMemory')),
     mountAsync('notes', async () => {
       const notes = await import('dsh-memory-hub-notes')
-      return { apply: () => notes.apply(ctx, { ...notesConfig, embeddedInHub: true }) }
+      return { apply: () => notes.apply(ctx, { ...notesConfig, memoryDir: runtime.memoryRootDir, hubRuntime: runtime, embeddedInHub: true }) }
     }, moduleEnabled('notes')),
     mountAsync('recall-check', async () => {
       const recallCheck = await import('dsh-memory-hub-recall-check')

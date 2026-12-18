@@ -35,7 +35,7 @@
 | 模块 | 来源 | 工具 | 主要存储 |
 |---|---|---|---|
 | 持久记忆 | 改写自 `dsh-auto-memory` 1.13.0（AskTheWay，MIT） | `memory_write` / `memory_read` / `memory_list` / `memory_search` / `memory_delete` / `memory_prune` / `memory_delete_all` | `$DSH_HOME/memory` |
-| 本地笔记 | 改写自 `@sivancola/dsh-note` 0.2.0（Sivan，MIT） | `note_write` / `note_read` / `note_list` / `note_search` | `notes.rootDir`，默认 `<工作目录>/notes` |
+| 本地笔记 | 改写自 `@sivancola/dsh-note` 0.2.0（Sivan，MIT） | `note_write` / `note_read` / `note_list` / `note_search` / `knowledge_search` | `notes.rootDir`，默认 `<工作目录>/notes` |
 | 记忆自检 | 本地新增（源自 `dsh-recall-check`） | `recall_check` | 报告写入 `$DSH_HOME/storages/dsh-recall-check/reports/` |
 | 自动会话交接 | 本地新增 | `handoff_now` | `<工作目录>/projects/session-handoff/current.md`，路由 `/api/memory-hub/handoff` |
 | 会话历史检索 | 本地新增，使用宿主 `ctx.sessionQuery` | `session_history_search` / `session_history_events` / `session_history_read` | 宿主 SQLite FTS5 会话索引；路由 `/api/memory-hub/sessions*` |
@@ -47,7 +47,7 @@
 
 | npm 包 | 目录 | 说明 |
 |---|---|---|
-| `dsh-memory-hub-core` | `packages/core` | 共享库（非插件行）：设置 schema/句柄、共享运行时、路径、HTTP 守卫、自检判定、采纳率埋点、会话已查看记录 |
+| `dsh-memory-hub-core` | `packages/core` | 共享库（非插件行）：设置 schema/句柄、共享运行时、路径、HTTP 守卫、自检判定、采纳率埋点、会话已查看记录、统一检索打分（`core/knowledge`） |
 | `dsh-memory-hub-auto-memory` | `packages/auto-memory` | 持久记忆 |
 | `dsh-memory-hub-notes` | `packages/notes` | 本地 Markdown 笔记 |
 | `dsh-memory-hub-recall-check` | `packages/recall-check` | 记忆完整性自检 |
@@ -69,6 +69,16 @@
 `vendor/dsh-note` 是上游 0.2.0 原始 JS。`node tools/build-client.mjs` 先用 tsdown（rolldown）从 TS 源码
 构建 host 与 client，再把两份上游 client 工厂体接上 `tools/client-hub-tail.js` 生成根 `client.js`；
 `packages/auto-memory/lib/auto-memory-host.js` 是 vendor 构建产物 `lib/index.js` 的副本（两条相对导入被改写成 `dsh-memory-hub-core/*`）。不再自切分旧 bundle，详见 `vendor/UPSTREAM.md`。
+
+## 统一检索与笔记 triggers（v2.5.0）
+
+- `knowledge_search(query, limit?, kind?)` 由 notes 模块注册：一次检索持久记忆、本地笔记、技能主文档与 references。核心打分在 `dsh-memory-hub-core/knowledge`（中文二元组 + 英文小写词 BM25，title×3 / triggers×4 / tags×2 / summary×2 / body×1，并给精确别名/标题/摘要加权），不引入向量或外部索引。命中带 `kind`（`memory` / `note` / `skill` / `skill_reference`）、`score`、`snippet` 与 `readWith`：
+  - memory → `memory_read(name, scope)`（跳过 `MEMORY.md` 索引、disabled/superseded/过期条目）
+  - note → `note_read(id)`
+  - skill → `skill(name)`（`SKILL.md`）；skill_reference → 结果里的 `path` 用 `read`（技能目录内 `.md/.txt/.mdx`，如 `references/fonts.md`）
+- **笔记 triggers**：frontmatter `triggers`（内联 `[场景词, …]` 或块列表 `- 场景词`）是自动索引。`note_write(..., triggers:[…])` 可写，`note_read`/`note_list`/`/api/dsh-note` 返回；append 与 API save 不传 triggers 时保留原值。`GET /api/dsh-note?action=index` 返回自动生成的 `{total, rows, missing}`，`missing` 是缺 triggers 的笔记。
+- **记忆权限与 `memory_search` 同口径**：project 层只含当前会话 cwd 对应的项目目录（`.auto-memory-project.json`），无 cwd 不带 project 层；`enableUserScope=false` 时剔除 user 层。
+- 零注入仍成立：`knowledge_search` 只在模型/用户调用时读取；不再需要把「场景→标题」表常驻在记忆里（`note-index` 只留用法指针）。`node tools\memory-lint.mjs` 在无手维护表时把缺 triggers 的笔记判为 error。
 
 ## 明确的第三方致谢
 
@@ -210,7 +220,7 @@ npm install                              # 根目录安装工作区链接（9 �
 cd vendor/dsh-auto-memory && npm ci      # 仅首次/升级上游后；node_modules 与 lib 不入库
 cd ../.. && node tools/build-client.mjs  # tsdown 构建 host+client → 组装 client.js → rolldown 生产压缩 → 同步 packages/auto-memory/lib/auto-memory-host.js（SKIP_CLIENT_MINIFY=1 可跳过压缩调试）
 node tools/check-vendor-patches.mjs     # 校验 vendor 源与构建产物的补丁锚点
-node --test "test/*.test.js"            # 本包自有回归测试（v2.3.0 为 122 条，含拆包契约、设置单源/迁移/手动整理/热升级/按需加载/默认值/skills 备份用例）
+node --test "test/*.test.js"            # 本包自有回归测试（v2.5.0 为 129 条，含拆包契约、设置单源/迁移/手动整理/热升级/按需加载/默认值/skills 备份、统一检索用例）
 cd vendor/dsh-auto-memory && npm test   # vendor 上游 vitest（v2.2.0 起 298/298 全绿：测试 setup 挂真实 hub-settings 句柄，旧 settings.spec 改为当前契约）
 node tools/pack-packages.mjs --out <目录>  # 产出 core + 8 子包 + 整包共 10 个 tgz（另有 --skip-build）
 ```
@@ -221,7 +231,7 @@ node tools/pack-packages.mjs --out <目录>  # 产出 core + 8 子包 + 整包�
 
 ## 版本号规则
 
-版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是上游源码树 + tsdown 真构建，**v2.0.0** 是把 8 个宿主模块拆成独立 npm 包并抽出共享 core，**v2.1.0** 是设置单源 / 配置源统一 / 交接时点撤掉自动整理 LLM 的架构级修复（有自动备份迁移），**v2.2.0** 是收尾优化（按需动态加载、client 压缩、vendor 测试全绿与旧 profile 清理），**v2.2.1** 是把备份保留窗口默认值定为 6h/3d 的极小更新（并修复热升级后默认基线不刷新），**v2.3.0** 是把用户 skill 层 `$DSH_HOME/skills` 纳入保险库 core 的一般版本更新。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
+版本号用 `n.n.n`：第一位是重大版本更新（插件非常大的变化），第二位是一般版本更新，第三位是极小更新（改了一些值或别的内容）。自 **v0.5.0** 起按此执行，历史标签不追溯改写；**v1.0.0** 是上游源码树 + tsdown 真构建，**v2.0.0** 是把 8 个宿主模块拆成独立 npm 包并抽出共享 core，**v2.1.0** 是设置单源 / 配置源统一 / 交接时点撤掉自动整理 LLM 的架构级修复（有自动备份迁移），**v2.2.0** 是收尾优化（按需动态加载、client 压缩、vendor 测试全绿与旧 profile 清理），**v2.2.1** 是把备份保留窗口默认值定为 6h/3d 的极小更新（并修复热升级后默认基线不刷新），**v2.3.0** 是把用户 skill 层 `$DSH_HOME/skills` 纳入保险库 core 的一般版本更新，**v2.4.0** 是注入确定性（超预算不再按 query 丢记忆）与 `/status` 热升级版本自检，**v2.5.0** 是统一知识检索 `knowledge_search` 与笔记 frontmatter `triggers` 自动索引。完整定义与示例见 [`VERSIONING.md`](./VERSIONING.md)。
 
 ## 授权
 

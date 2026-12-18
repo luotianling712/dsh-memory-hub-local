@@ -3,6 +3,19 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.5.0 — 2026-12-18
+
+**一般版本更新（统一知识检索 knowledge_search + 自动笔记索引）**：
+
+- **新增 `knowledge_search`**（由 notes 模块注册，整包与独立安装均可用）：一个工具查三类本地知识——持久记忆（`$DSH_HOME/memory/_user` 与项目目录；跳过 `MEMORY.md` 索引、disabled/superseded/过期条目）、笔记、技能文档（`$DSH_HOME/skills/<name>/SKILL.md` 与目录下 `.md/.txt/.mdx` 参考文档）。`packages/core/lib/knowledge.js` 是零依赖纯函数层（导出 `dsh-memory-hub-core/knowledge`）：中文二元组 + 英文/标识符小写词（camelCase/snake_case 拆词）、BM25（k1=1.2、b=0.6；title×3 / triggers×4 / tags×2 / summary×2 / body×1）、精确别名/标题/摘要加权。返回 `kind`（memory/note/skill/skill_reference）、`id`、`title`、`summary`、`snippet`、`score`、`readWith` 与读取定位；渲染文本给出 `memory_read(...)` / `note_read(id)` / `skill(name)` / `read(path)` 提示。支持 `limit`（默认 8，最大 30）与 `kind` 过滤。
+- **笔记 frontmatter `triggers` 自动索引**：`parseNote`/`serializeNote` 读写 `triggers`（内联 `[a, b]` 或块列表 `- a`；含逗号/方括号时自动序列化为块列表）。`note_write` 新增可选 `triggers` 参数；`note_read`/`note_list`/`/api/dsh-note?action=list` 返回 triggers；`updateNote` 未传 triggers 时保留原值（append、API save 不丢）；`noteRevision` 纳入 triggers。新增 `GET /api/dsh-note?action=index`：从 frontmatter 自动生成 `{ total, rows:[{id,title,triggers,tags,updated,pinned}], missing:[缺 triggers 的 id] }`，不再需要手维护「场景→标题」表。
+- **宿主接线**：整包 `index.js` 把 `memoryDir: runtime.memoryRootDir` 与 `hubRuntime` 传给 notes 模块；`packages/notes/index.js` 透传 `memoryDir`/`skillsDir`（技能目录默认 `resolveDshHome()/skills`）；`note_search` 同时检索 triggers/tags。`defineTool` 与 `withVault` 包装器把工具 `exec` 上下文透传到 `execute(args, exec)`。
+- **权限口径与 memory_search 对齐**：`knowledge_search` 只检索与当前会话 `cwd` 对应的项目记忆目录（按目录内 `.auto-memory-project.json` 的 `cwd` 匹配；无 cwd/无会话时不含 project 层），`enableUserScope=false` 时剔除 user 层；disabled/superseded/过期记忆仍跳过。其它项目的 project 记忆不会跨项目泄漏。
+- **本机数据迁移（2026-12-18）**：19 篇笔记按原 note-index 表补 frontmatter triggers（每篇 1~5 个场景词，按「、」拆出子词），与原 19 行表一一对应；`note-index` 记忆从约 1717 字的表瘦身为 582 字的自动索引用法指针（索引总字数 1998，0 error 0 warning）；`content-routing-scheme`、`memory-maintenance-protocol` 同步改写；迁移前笔记/记忆备份在 `src-backups/memory-hub-2.5.0-data`。真实数据 10 个场景查询探测：目标笔记/skill/记忆均在首位（「DLsite 字体授权」首位为 skill 主文档、次位为 fonts.md），旧 note-index 表不再因全表措辞而刷屏。
+- **体检脚本**：`tools\memory-lint.mjs` 支持 frontmatter `triggers`（内联+块列表）；note-index 记忆无手维护表时，缺 triggers 的笔记判 error；保留旧表校验兼容；修 `--json` 的 `info` 字段（原误输出函数，实际始终缺失）。
+- **测试**：自有 129/129（新增 `test/knowledge.test.js` 7 条：分词、BM25/别名排序、过滤与空查询、集成读取/写入/API、块列表 triggers、整包接线、cwd 隔离与 enableUserScope 口径）；vendor 298/298；`check-vendor-patches` 全过。
+- **版本/文档**：root 与 9 个子包 2.4.0→2.5.0（子包对 core 依赖同步）；README / notes README / docs/PACKAGES 追加本节；git tag `v2.5.0`；产物 `projects/dsh-upgrade-0.3.0/packages/dsh-memory-hub-*-2.5.0.tgz`。
+
 ## 2.4.0 — 2026-12-18
 
 **一般版本更新（注入确定性与热升级自检）**：

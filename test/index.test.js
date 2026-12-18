@@ -106,7 +106,7 @@ test('三块工具都注册到同一个工具表', async () => {
   for (const expected of [
     'memory_write', 'memory_read', 'memory_list', 'memory_search', 'memory_delete',
     'memory_prune', 'memory_delete_all',
-    'note_write', 'note_read', 'note_list', 'note_search',
+    'note_write', 'note_read', 'note_list', 'note_search', 'knowledge_search',
     'recall_check',
   ]) {
     assert.ok(names.includes(expected), 'missing tool: ' + expected + ' in ' + names.join(','))

@@ -16,6 +16,7 @@ export const Config = z.object({
     rootDir: z.string().default(''),
   }).default({ rootDir: '' }),
   memoryDir: z.string(),
+  skillsDir: z.string(),
 })
 
 export function apply(ctx, config = {}) {
@@ -25,9 +26,15 @@ export function apply(ctx, config = {}) {
       ? config.rootDir
       : ''
   const embedded = config?.embeddedInHub === true || (config?.hubSettings !== null && typeof config?.hubSettings?.values === 'function')
-  if (!embedded) {
+  let runtime = config?.hubRuntime
+  if (!embedded && !runtime) {
     // 独立安装：登记 notesRootDir 供同进程独立安装的 vault 等使用（不覆盖任何默认值）。
-    acquireHubRuntime({ memoryDir: config?.memoryDir, notesDir: configured !== '' ? configured : undefined, owner: name })
+    runtime = acquireHubRuntime({ memoryDir: config?.memoryDir, notesDir: configured !== '' ? configured : undefined, owner: name })
   }
-  return applyHost(ctx, { rootDir: configured })
+  return applyHost(ctx, {
+    rootDir: configured,
+    ...(runtime ? { hubRuntime: runtime } : {}),
+    ...(typeof config?.memoryDir === 'string' && config.memoryDir !== '' ? { memoryDir: config.memoryDir } : {}),
+    ...(typeof config?.skillsDir === 'string' && config.skillsDir !== '' ? { skillsDir: config.skillsDir } : {}),
+  })
 }
