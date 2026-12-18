@@ -916,4 +916,6 @@ test('v0.4.0：时间分档保留——keep 份之外保留 24h 每小时代表 
   const list = [mk('a', 30 * H), mk('b', 28 * H), mk('c', 5 * H), mk('d', 4 * H), mk('e', 3 * H), mk('f', 10 * 60000), mk('g', 5 * 60000)]
   assert.deepEqual(snapshotsToPrune(list, 3, now).map((m) => m.id), ['a', 'f'])
   assert.deepEqual(snapshotsToPrune(list, 10, now), [])
+  assert.deepEqual(snapshotsToPrune(list, 3, now, { hourlyHours: 0, dailyDays: 7 }).map((m) => m.id), ['a', 'c', 'd', 'e'])
+  assert.deepEqual(snapshotsToPrune(list, 3, now, { hourlyHours: 0, dailyDays: 0 }).map((m) => m.id), ['a', 'b', 'c', 'd'])
 })

@@ -376,3 +376,25 @@ test('v0.3.29：profile 显式设置的默认值在所有共享字段上生效�
     h.restore()
   }
 })
+
+
+test('v0.4.1：备份时间窗设置 backupHourlyHours / backupDailyDays 默认 24/7，可调为 0 关闭，范围校验生效', async () => {
+  const h = mount()
+  try {
+    const route = h.routes.find((r) => r.path === '/api/memory-hub/settings')
+    const g = await callRoute(route)
+    assert.equal(g.body.values.backupHourlyHours, 24)
+    assert.equal(g.body.values.backupDailyDays, 7)
+    assert.equal(g.body.fields.backupHourlyHours.min, 0)
+    assert.equal(g.body.fields.backupDailyDays.min, 0)
+    const bad = await callRoute(route, { method: 'POST', body: { patch: { backupHourlyHours: 169 } } })
+    assert.equal(bad.status, 400)
+    const saved = await callRoute(route, { method: 'POST', body: { patch: { backupHourlyHours: 0, backupDailyDays: 30 } } })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.body.values.backupHourlyHours, 0)
+    assert.equal(saved.body.values.backupDailyDays, 30)
+    const reset = await callRoute(route, { method: 'POST', body: { patch: { backupHourlyHours: null, backupDailyDays: null } } })
+    assert.equal(reset.body.values.backupHourlyHours, 24)
+    assert.equal(reset.body.values.backupDailyDays, 7)
+  } finally { h.restore() }
+})

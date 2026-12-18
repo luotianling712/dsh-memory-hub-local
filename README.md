@@ -119,7 +119,7 @@ handoff:
 - **体验设置**：`backupEnabled`、`backupKeep`、`backupIntervalMinutes` 在数据保险库卡片的「备份设置」里调整。
 
 - **v0.4.0 默认备份范围与排除**：默认（`backup.full=false`）只保 core：记忆根目录（含 `.history`、`hub-settings.json`、`handoff.json`）、笔记库、`$DSH_HOME/AGENTS.md` 与 `~/.agents/AGENTS.md`。系统态数据集（sessions、storages、attachments、profiles、home-extra、desktop-userdata）要显式 `backup.full: true`；full 模式也排除可重建缓存（`session-search.db*`、`dsh-market/catalog-served`）与明文凭据（`.credentials.yaml`、`openai-gateway/api-key`、`video-settings-token`、`cordis.patch.yml`、`Network/Cookies`、`Local State`）。
-- **v0.4.0 保留策略**：`backupKeep` 是最新 N 份的份数；另有 24 小时内每小时最新一份、7 天内每天最新一份、最近一份 `pre-restore` 受保护，不会被按份数删掉。
+- **保留策略（v0.4.1 可调）**：`backupKeep` 是最新 N 份的份数；`backupHourlyHours`（默认 24，0–168，0=关闭）控制每小时最新一份保留多少小时，`backupDailyDays`（默认 7，0–90，0=关闭）控制每天最新一份保留多少天；最近一份 `pre-restore` 始终受保护。这三项（后两项在 0.4.1 新增）都在「数据保险库 → 备份设置」里可调。
 
 ## 配置
 
