@@ -3,6 +3,22 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.9.8 — 2026-12-20
+
+**极小更新（自动写入连报「Response incomplete: length」：把避重挪到写入侧、给思考块留空间）**：
+
+- 现象（2.9.7 两轮）：`start {chars:2726,promptChars:4706}` → 重试后仍 `{finishKind:"error", failure:{message:"Response incomplete: length", code:"PI_AI_ERROR"}, outChars:0}`。与 2.9.5 唯一成功那次（`chars:1349`、无清单）相比，差别只在提示词多了一段已有条目名清单；`length` 又与「思考块占满输出额度」同义，单看文本长度无法区分。
+- 修法（`packages/recall-check/lib/recall-check-host.js`）：提示词去掉已有条目名清单（回到 2.9.5 成功形态），避重改到**写入侧**——同名条目直接跳过、不覆盖，并记进日志 `skipped`；`maxTokens` 2400→6000，给思考块留余量；日志按块记录 `reasoningChars`，下次再遇到 `length` 就能判定是思考耗尽还是请求问题。
+- 测试：新增 v2.9.8 用例（同名条目不被覆盖、日志记 skipped）；自有 138/138。
+
+## 2.9.7 — 2026-12-20
+
+**极小更新（自动写入遇到「零输出即报错」的上游抖动）**：
+
+- 现象（2.9.6 首轮）：`stream-not-stop {finishKind:"error", failure:{message:"Response incomplete: length", code:"PI_AI_ERROR"}, outChars:0}` → `empty-output`，一条没写；本轮与前一轮只差在提示词多了已有条目名清单。
+- 修法（`packages/recall-check/lib/recall-check-host.js`）：文本流抽成 `streamOnce()`；`outChars=0 且 finish≠stop` 时等 4 秒重试一次，有产出则不重试（截断内容交给 `parseAutoWrite` 容错）；请求体积收紧（正文截断 24000→16000 字符、已有条目名 120→60 条、`maxTokens` 2400）；恢复一行 `start` 日志（provider/model/正文与提示词字符数），便于下次定位。
+- 测试：新增 v2.9.7 用例（第一次零输出报错、第二次成功 → 恰好重试一次并落盘、日志含 retry）；自有 137/137。
+
 ## 2.9.6 — 2026-12-20
 
 **极小更新（自动写入避重与日志降级）**：

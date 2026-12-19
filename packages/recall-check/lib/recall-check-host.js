@@ -218,12 +218,12 @@ export function apply(ctx, config = {}) {
 		const t = String(s || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}_-]+/gu, '').slice(0, 60)
 		return t || (fallback + '-' + Date.now())
 	}
-	/** v2.9.6：已有记忆名与笔记标题（喂给模型避重，最多 120 条；只取文件名，不读正文）。 */
+	/** v2.9.6：已有记忆名与笔记标题（喂给模型避重，最多 60 条；只取文件名，不读正文）。 */
 	const existingEntryNames = () => {
 		const home = dshHome()
 		const names = []
 		const pushName = (file) => {
-			if (!file.endsWith('.md') || names.length >= 120) return
+			if (!file.endsWith('.md') || names.length >= 60) return
 			const base = file.slice(0, -3)
 			if (base === 'MEMORY' || base.startsWith('auto-write-debug')) return
 			names.push(base)
@@ -234,7 +234,7 @@ export function apply(ctx, config = {}) {
 			}
 		} catch {}
 		const walk = (dir, depth) => {
-			if (names.length >= 120 || depth > 4) return
+			if (names.length >= 60 || depth > 4) return
 			let entries
 			try {
 				entries = readdirSync(dir, { withFileTypes: true })
@@ -242,7 +242,7 @@ export function apply(ctx, config = {}) {
 				return
 			}
 			for (const e of entries) {
-				if (names.length >= 120) return
+				if (names.length >= 60) return
 				if (e.isDirectory()) walk(join(dir, e.name), depth + 1)
 				else if (e.isFile()) pushName(e.name)
 			}
@@ -250,7 +250,7 @@ export function apply(ctx, config = {}) {
 		walk(cfg.notesDir || join(home, 'notes'), 0)
 		return names
 	}
-	const AUTO_WRITE_PROMPT = (transcript, targets, max, existing = []) => [
+	const AUTO_WRITE_PROMPT = (transcript, targets, max) => [
 		'你是记忆中枢的自动写入器。从下面这一轮对话里挑出**确实值得长期保留**的条目，按载体分流。只输出一个 JSON 对象，不要解释。',
 		'',
 		'载体规则：',
@@ -264,9 +264,7 @@ export function apply(ctx, config = {}) {
 		' "skills":[{"name":"技能名","description":"<=160字","content":"SKILL.md 正文"}]}',
 		'',
 		`约束：目标载体 ${targets.join('/')}；总共最多 ${max} 条；没有值得留的就给空数组；不要写一次性文件名、会话 ID、时间戳这类现场值。`,
-		existing.length > 0
-			? `已有条目名（已被记录，不要新建同义重复项，宁可不写）：${existing.slice(0, 120).join('、')}`
-			: '已有条目名（本轮没有可查的既有条目）。',
+		'已有同名的条目不要重复写（写入侧会跳过同名条目）。',
 		'',
 		'本轮对话正文：',
 		transcript,
@@ -307,16 +305,25 @@ export function apply(ctx, config = {}) {
 		const limit = Math.min(max, 10)
 		const on = (k) => targets.includes(k)
 		const errors = []
+		const skipped = []
+		// v2.9.8：避重改到写入侧——已有同名条目就跳过，不覆盖、也不依赖模型自己认出来。
+		const existingNames = new Set(existingEntryNames().map((n) => n.toLowerCase()))
 		let written = 0
 		if (on('memory')) {
 			const dir = join(cfg.memoryDir || join(home, 'memory'), '_user')
 			for (const m of Array.isArray(data.memories) ? data.memories.slice(0, limit) : []) {
 				if (!m || typeof m.name !== 'string' || typeof m.body !== 'string') continue
+				const slug = autoSlug(m.name, 'memory')
+				if (existingNames.has(slug.toLowerCase())) {
+					skipped.push(`memory:${slug}`)
+					continue
+				}
 				try {
 					mkdirSync(dir, { recursive: true })
-					writeFileSync(join(dir, autoSlug(m.name, 'memory') + '.md'),
+					writeFileSync(join(dir, slug + '.md'),
 						'---\nname: ' + m.name + '\ndescription: ' + String(m.description || '').replace(/\n/g, ' ') +
 						'\ntype: ' + (m.type || 'reference') + '\nscope: user\n---\n\n' + m.body + '\n', 'utf8')
+					existingNames.add(slug.toLowerCase())
 					written++
 				} catch (error) {
 					errors.push(`memory:${m.name}:${error instanceof Error ? error.message : String(error)}`)
@@ -327,12 +334,18 @@ export function apply(ctx, config = {}) {
 			const dir = cfg.notesDir || join(home, 'notes')
 			for (const n of Array.isArray(data.notes) ? data.notes.slice(0, limit) : []) {
 				if (!n || typeof n.title !== 'string' || typeof n.content !== 'string') continue
+				const slug = autoSlug(n.title, 'note')
+				if (existingNames.has(slug.toLowerCase())) {
+					skipped.push(`note:${slug}`)
+					continue
+				}
 				try {
 					mkdirSync(dir, { recursive: true })
 					const tags = Array.isArray(n.tags) ? n.tags.map((x) => String(x)).join(', ') : ''
 					const triggers = Array.isArray(n.triggers) ? n.triggers.map((x) => String(x)).join(', ') : ''
-					writeFileSync(join(dir, autoSlug(n.title, 'note') + '.md'),
+					writeFileSync(join(dir, slug + '.md'),
 						'---\ntitle: ' + n.title + '\ntags: [' + tags + ']\ntriggers: [' + triggers + ']\n---\n\n# ' + n.title + '\n\n' + n.content + '\n', 'utf8')
+					existingNames.add(slug.toLowerCase())
 					written++
 				} catch (error) {
 					errors.push(`note:${n.title}:${error instanceof Error ? error.message : String(error)}`)
@@ -343,18 +356,24 @@ export function apply(ctx, config = {}) {
 			const root = join(home, 'skills')
 			for (const s of Array.isArray(data.skills) ? data.skills.slice(0, limit) : []) {
 				if (!s || typeof s.name !== 'string' || typeof s.content !== 'string') continue
+				const slug = autoSlug(s.name, 'skill')
+				if (existingNames.has(slug.toLowerCase())) {
+					skipped.push(`skill:${slug}`)
+					continue
+				}
 				try {
-					const dir = join(root, autoSlug(s.name, 'skill'))
+					const dir = join(root, slug)
 					mkdirSync(dir, { recursive: true })
 					writeFileSync(join(dir, 'SKILL.md'),
 						'---\nname: ' + s.name + '\ndescription: ' + String(s.description || '').replace(/\n/g, ' ') + '\n---\n\n' + s.content + '\n', 'utf8')
+					existingNames.add(slug.toLowerCase())
 					written++
 				} catch (error) {
 					errors.push(`skill:${s.name}:${error instanceof Error ? error.message : String(error)}`)
 				}
 			}
 		}
-		return { written, errors }
+		return { written, errors, skipped }
 	}
 	const autoWrite = (session, reason) => {
 		try {
@@ -386,21 +405,44 @@ export function apply(ctx, config = {}) {
 			}
 			const targets = autoWriteTargets()
 			const max = autoWriteMax()
-			const prompt = AUTO_WRITE_PROMPT(transcript.slice(0, 24000), targets, max, existingEntryNames())
+			const prompt = AUTO_WRITE_PROMPT(transcript.slice(0, 16000), targets, max)
+			autoWriteDebug('start', { provider, model, targets, max, chars: transcript.length, promptChars: prompt.length })
 			setTimeout(async () => {
 				try {
-					const assembler = new BlockAssembler()
 					const request = {
 						provider,
 						model,
 						messages: [createUserMessage({ content: [{ type: 'text', text: prompt }], source: { kind: 'dsh-recall-check' } })],
-						maxTokens: 3000,
+						maxTokens: 6000,
 						sessionId: session.id,
 					}
-					for await (const chunk of llm.stream(request)) assembler.push(chunk)
-					const finish = assembler.finish
+					const streamOnce = async () => {
+						const assembler = new BlockAssembler()
+						for await (const chunk of llm.stream(request)) assembler.push(chunk)
+						const blocks = assembler.blocks()
+						return {
+							finish: assembler.finish,
+							out: blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n'),
+							// v2.9.8：记录思考块长度——上游把「思考耗尽输出额度」报成 "Response incomplete: length"，
+							// 只看文本长度无法区分这种情况。
+							reasoningChars: blocks.filter((b) => b.type === 'reasoning').reduce((n, b) => n + (b.text?.length ?? 0), 0),
+						}
+					}
+					let run = await streamOnce()
+					// v2.9.7：上游偶发「无任何输出就报错」（实测 PI_AI_ERROR "Response incomplete: length"、
+					// outChars=0），重试一次；有产出则不重试（截断内容已由 parseAutoWrite 容错）。
+					if (run.out.trim() === '' && run.finish?.kind !== 'stop') {
+						const failure = run.finish?.failure
+						autoWriteDebug('retry', {
+							finishKind: run.finish?.kind,
+							failure: failure === undefined ? undefined : { message: String(failure.message ?? ''), code: failure.code, status: failure.status },
+						})
+						await new Promise((resolve) => setTimeout(resolve, 4000))
+						run = await streamOnce()
+					}
+					const finish = run.finish
 					const finishKind = finish?.kind
-					const out = assembler.blocks().filter((b) => b.type === 'text').map((b) => b.text).join('\n')
+					const out = run.out
 					if (finishKind !== 'stop') {
 						const failure = finish?.failure
 						autoWriteDebug('stream-not-stop', {
@@ -416,9 +458,12 @@ export function apply(ctx, config = {}) {
 							head: out.slice(0, 200),
 						})
 					}
+					if (finishKind !== 'stop' && run.reasoningChars > 0) {
+						autoWriteDebug('reasoning-share', { reasoningChars: run.reasoningChars, outChars: out.length })
+					}
 					// v2.9.5：中断（error/aborted/max-tokens）也保留已产出的文本去解析，parseAutoWrite 会做截断容错。
 					if (out.trim() === '') {
-						autoWriteDebug('empty-output', { finishKind })
+						autoWriteDebug('empty-output', { finishKind, reasoningChars: run.reasoningChars })
 						return
 					}
 					const data = parseAutoWrite(out)
@@ -428,7 +473,7 @@ export function apply(ctx, config = {}) {
 					}
 					const result = writeAutoEntries(data, targets, max)
 					autoWriteDebug('written', {
-						finishKind, written: result.written, errors: result.errors,
+						finishKind, written: result.written, skipped: result.skipped, errors: result.errors,
 						provider, model, chars: transcript.length, targets,
 					})
 					try {

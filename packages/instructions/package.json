@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-hub-instructions",
-  "version": "2.9.6",
+  "version": "2.9.8",
   "private": true,
   "description": "Edits the global and workspace AGENTS.md instruction chain through /api/memory-hub/instructions with validation and history backups.",
   "type": "module",
@@ -27,7 +27,7 @@
     }
   },
   "dependencies": {
-    "dsh-memory-hub-core": "2.9.6"
+    "dsh-memory-hub-core": "2.9.8"
   },
   "bundleDependencies": [
     "dsh-memory-hub-core"

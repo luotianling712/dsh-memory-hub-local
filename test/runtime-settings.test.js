@@ -1093,3 +1093,95 @@ test('v2.9.5：流被中断（finish=error）且 JSON 截断时，仍救回前�
     h.restore()
   }
 })
+
+test('v2.9.7：上游无任何输出即报错时重试一次，第二次成功则照常落盘', async () => {
+  let calls = 0
+  const payload = '{"memories":[{"name":"auto-write-retry-ok","description":"重试后成功","type":"project",'
+    + '"body":"第一次无输出，第二次成功。"}],"notes":[],"skills":[]}'
+  const h = await mount({}, {
+    agents: {
+      get: () => ({
+        options: { provider: 'rec-route-provider', model: 'rec-route-model' },
+        model: { current: () => ({ provider: 'rec-route-provider', model: 'rec-route-model' }) },
+      }),
+    },
+    llm: {
+      stream: async function* () {
+        calls += 1
+        if (calls === 1) {
+          yield { type: 'finish', reason: { kind: 'error', failure: { message: 'Response incomplete: length', code: 'PI_AI_ERROR' } } }
+          return
+        }
+        yield { type: 'text-delta', index: 0, text: payload }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  })
+  try {
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = []
+    const session = { id: 'session-rt11', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(session, { type, seq: events.length + 1, time: Date.now(), data })
+    }
+    events.push({
+      type: 'assistant/message', seq: 1, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '这轮定一条：无输出报错就重试一次。' }] } },
+    })
+    emit('assistant/message', events[0].data)
+    emit('turn/end')
+
+    const memoryFile = join(h.memory, '_user', 'auto-write-retry-ok.md')
+    const ok = await waitFor(() => (existsSync(memoryFile) ? true : undefined), 9000)
+    assert.ok(ok, '重试后应写入记忆')
+    assert.equal(calls, 2, '应恰好重试一次')
+    assert.match(readFileSync(join(h.memory, '_user', 'auto-write-debug.log'), 'utf8'), /retry/)
+  } finally {
+    h.restore()
+  }
+})
+
+test('v2.9.8：写入侧跳过同名条目，不覆盖已有记忆', async () => {
+  const h = await mount({}, {
+    agents: {
+      get: () => ({
+        options: { provider: 'rec-route-provider', model: 'rec-route-model' },
+        model: { current: () => ({ provider: 'rec-route-provider', model: 'rec-route-model' }) },
+      }),
+    },
+    llm: {
+      stream: async function* () {
+        yield { type: 'text-delta', index: 0, text: '{"memories":[{"name":"auto-write-exists","description":"d","type":"project","body":"新内容不应覆盖旧内容。"}],"notes":[],"skills":[]}' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  })
+  try {
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const seed = join(h.memory, '_user', 'auto-write-exists.md')
+    mkdirSync(join(h.memory, '_user'), { recursive: true })
+    const original = '---\nname: auto-write-exists\ndescription: 旧条目\ntype: project\nscope: user\n---\n\n旧内容。\n'
+    writeFileSync(seed, original, 'utf8')
+    const events = []
+    const session = { id: 'session-rt12', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(session, { type, seq: events.length + 1, time: Date.now(), data })
+    }
+    events.push({
+      type: 'assistant/message', seq: 1, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '这轮再讲一遍同名条目：只保留原记录。' }] } },
+    })
+    emit('assistant/message', events[0].data)
+    emit('turn/end')
+    await new Promise((resolve) => setTimeout(resolve, 150))
+
+    assert.equal(readFileSync(seed, 'utf8'), original, '同名条目不应被覆盖')
+    assert.match(readFileSync(join(h.memory, '_user', 'auto-write-debug.log'), 'utf8'), /skipped/)
+  } finally {
+    h.restore()
+  }
+})
