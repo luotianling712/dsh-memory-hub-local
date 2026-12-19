@@ -47,6 +47,9 @@ export const HUB_SETTING_FIELDS = {
   recallOnTurnEnd: { kind: 'boolean', default: true, label: '每轮回答结束后也自动检查记忆遗漏（默认开；每轮都跑，可显式关闭）' },
   recallInjectReminder: { kind: 'boolean', default: true, label: '检查发现遗漏时在下一轮提醒我' },
   recallDedupe: { kind: 'boolean', default: true, label: '同一会话内已提醒过的内容不重复提醒' },
+  autoWriteEnabled: { kind: 'boolean', default: true, label: '轮末自动把值得保留的结论写入记忆、笔记或 skill（默认开；开启后每轮结束调用一次模型）' },
+  autoWriteTargets: { kind: 'array', default: ['memory', 'notes', 'skills'], maxItems: 50, maxLen: 1024, label: '自动写入的目标载体（memory / notes / skills）' },
+  autoWriteMaxItems: { kind: 'integer', default: 3, min: 1, max: 10, step: 1, label: '每次自动写入最多几条' },
   // --- 自动交接（v2.1.0 起从 profile Config / handoff.json 收进统一设置） ---
   handoffEnabled: { kind: 'boolean', default: true, label: '启用自动交接（达到阈值时提醒模型写交接单并换新会话）' },
   handoffThresholdRatio: { kind: 'number', default: 0.5, min: 0.01, max: 1, step: 0.01, label: '上下文用到多少比例时触发交接（0.01–1）' },

@@ -3,6 +3,66 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.9.6 — 2026-12-20
+
+**极小更新（自动写入避重与日志降级）**：
+
+- 现象：2.9.5 真机首次成功，一轮写入 3 条记忆，但内容与既有记忆及彼此重复（模型看不到已有清单），其中「项目状态」那条在写入时即已过时。
+- 修法（`packages/recall-check/lib/recall-check-host.js`）：`AUTO_WRITE_PROMPT` 注入已有记忆名与笔记文件名（最多 120 条，只取文件名不读正文），并明确「已有条目不要新建同义重复项，宁可不写」；调试日志降级——正常写入只记一行 `written`（含 provider/model/正文长度/targets），跳过与失败原因照常全记，开关关闭时不写日志。
+- 操作：本次自动写入产出的 3 条重复记忆已归档为样本（`logs\upgrade-fix-20261217\v2.9.5-自动写入样本\`）并从记忆库移除，精华并入记忆 `auto-memory-and-recall-check-status`。
+- 测试：垂直用例仍 136/136（v2.9.4 用例的日志断言改为 `written`）。
+
+## 2.9.5 — 2026-12-20
+
+**极小更新（自动写入首轮真机执行：流中断后整段丢弃）**：
+
+- 现象（2.9.4 真机首次执行）：`auto-write-debug.log` 记下 `start`（provider=open-design / model=deepseek-v4.1-flash-eco / 正文 910 字符），随后 `stream-not-stop {finishKind:"error", outChars:792}`——模型已写出 792 字符的 JSON 但流以 error 收尾，2.9.4 直接 `return`，一条都没写。
+- 修法（`packages/recall-check/lib/recall-check-host.js`）：非 `stop` 的收尾也保留已产出文本并尝试解析；`parseAutoWrite` 增加截断容错（从末尾逐个右括号回退，并补齐被截断的顶层/数组闭合，最多 40 次）；`stream-not-stop` 日志带上 failure 的 message/code/status/providerRetryAfterMs/requestId；`written` 与活动记录附带 `finishKind`。
+- 测试：新增 v2.9.5 用例（截断 JSON + finish=error 时仍救回完整的第一条记忆并落盘、日志含失败消息）；自有 136/136。
+
+## 2.9.4 — 2026-12-19
+
+**极小更新（自动写入仍然静默：模型路由取错了地方；补调试落点）**：
+
+- 现象：2.9.3 重挂后仍没有 `auto-write` 活动记录，`memory/_user`、笔记库、skills 三个载体目录都没有新文件；开关读出来是开（来源=默认），自检 `activity.recall` 正常。
+- 原因：`autoWrite` 用 `agent.options.provider/model` 取路由，而宿主的选择可能只记在会话的 `model/selection` 折叠里——`AgentOptions` 只是创建时的兜底值，用户在界面上切换过模型后可以是空的，于是 `provider/model` 为 undefined，静默 return。
+- 修法（`packages/recall-check/lib/recall-check-host.js`）：路由先取 `agent.model.current()`（会话记录 + options 兜底的完整解析），再回退 `agent.options`；失败分支不再全空 catch，改为每步把判定与结果追加一行到 `<memoryDir>/_user/auto-write-debug.log`（超过 256KB 清空重写；阶段 `skip:setting-off`、`skip:agent-missing`、`skip:no-route`、`skip:llm-missing`、`skip:empty-transcript`、`start`、`stream-not-stop`、`parse-fail`、`written`、`stream-error`、`outer-error`）；`maxTokens` 1500→3000；`writeAutoEntries` 不再吞掉写盘错误，改为把每条错误带回日志。
+- 测试：`test/stubs/dsh-llm` 的 `BlockAssembler` 补齐真实 StreamChunk 契约（block-start / text-delta / block-end / finish），新增 v2.9.4 用例（`AgentOptions` 为空但会话有选择时仍调模型，并写入 `memory/_user` 与笔记库，日志落盘）；2.9.3 遗留的 `test/packages.test.js` 版本断言（子包对 core 的依赖仍写 2.9.0）一并修正。自有 135/135。
+
+## 2.9.3 — 2026-12-19
+
+**极小更新（`autoWriteEnabled` 默认改为开）**：
+
+- 用户要求该功能默认就是改后的状态：`HUB_SETTING_FIELDS` 里 `autoWriteEnabled` 的默认值由 false 改为 true，label 注明默认开；`HUB_SETTING_DEFAULTS_V202` 历史迁移基线不动。
+- 影响：没有写覆盖的用户，升级后每轮结束会多一次模型调用（输出上限 1.5k tokens）；可在设置页「通用」组关掉。
+
+## 2.9.2 — 2026-12-19
+
+**极小更新（设置面板补上自动写入三项）**：
+
+- 现象：2.9.0/2.9.1 后端字段已生效，但记忆中枢设置面板看不到开关——面板的字段组写死在 `tools/client-hub-tail.js`（`general` 组只列 recallReportLimit/recallEnabled/recallOnTurnEnd/recallInjectReminder/recallDedupe），新字段不在组里，`labelOf` 也没有映射。
+- 修法：`general` 组追加 `autoWriteEnabled`、`autoWriteTargets`、`autoWriteMaxItems`；中英文 locale 各加三条 `prefsAutoWrite*` 文案；`labelOf` 映射补三条。`SKIP_VENDOR_BUILD=1 node tools/build-client.mjs` 重建，`client.js` 349,779→350,527 B。
+- 验证：已装 `client.js` 含 `autoWriteEnabled`；重装 2.9.2 `applied`。刷新记忆中枢设置页后，三项出现在「通用」组。
+
+## 2.9.1 — 2026-12-19
+
+**极小更新（自动写入缺注入，静默不执行）**：
+
+- 现象：2.9.0 打开 `autoWriteEnabled` 后，turn/end 自检正常跑（`activity.recall` 有记录），但 `activity` 里没有 `auto-write`，`memory/_user`、笔记库、skills 都没新增文件。
+- 原因：`packages/recall-check/index.js` 的 `inject` 只有 `['tools','systemPrompt','webServer']`，宿主里 `ctx.get('llm')` 拿到 undefined，`autoWrite` 在取 llm 处提前 return（`ctx.get('agents')` 同理可能为空）。auto-memory 之所以能调模型，是因为它的 inject 里有 `llm`。
+- 修法：inject 补 `'llm'` 与 `'agents'`。无行为变化、无设置变化。
+- 验证：重装后 `activity` 出现 `auto-write`，并检查三个载体目录有新文件。
+
+## 2.9.0 — 2026-12-19
+
+**一般版本更新（轮末自动写入：记忆 / 笔记 / skill）**：
+
+- 起因（用户要求）：记忆自检要「思考后写入」，不是只发提醒；写入覆盖记忆、笔记、skill 三类载体；触发按用户设置。
+- 实现（`packages/recall-check/lib/recall-check-host.js`、`packages/core/lib/hub-settings.js`）：`selfCheck` 的 turn/end 先调 `autoWrite`。设置开关 `autoWriteEnabled`（默认关）打开后，从 `ctx.get('agents')?.get(session.id)` 取当前 agent 的 provider/model，用 `ctx.get('llm').stream` 调一次模型（maxTokens 1500），提示词按 content-routing 规则要求只输出 JSON（memories/notes/skills）；解析后落盘——记忆写 `<memoryDir>/_user/<slug>.md`（frontmatter name/description/type/scope）、笔记写 `<notesDir>/<slug>.md`（title/tags/triggers）、skill 写 `<dshHome>/skills/<name>/SKILL.md`。目标载体 `autoWriteTargets`（默认 memory/notes/skills），每条类上限 `autoWriteMaxItems`（默认 3）。取不到 agent/llm、输出非 JSON、写盘失败都静默跳过，不影响会话；审计记 `auto-write` 活动。
+- 设置：hub-settings 新增 3 项（默认关），旧 profile 无覆盖则行为不变。
+- 测试：`test/runtime-settings.test.js` 21/21 通过；`recall-cli.test.js` 有 1 条既有失败（本机 zstd 解析环境，与本次改动无关）。
+- 已知未做：client 设置面板是否自动渲染新字段未验证，若需 UI 开关另补。
+
 ## 2.8.0 — 2026-12-19
 
 **一般版本更新（自检「零候选也做结论复盘」提醒：turn/end 不再静默）**：

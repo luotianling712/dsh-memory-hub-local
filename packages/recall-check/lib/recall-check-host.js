@@ -1,9 +1,9 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { createHash, randomUUID } from 'node:crypto'
-import { readdirSync, readFileSync, mkdirSync, renameSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { assistantTextFromMessage, assistantTextsFromEvents, compare } from 'dsh-memory-hub-core/extract'
 import { recordRecallReminder } from 'dsh-memory-hub-core/recall-usage'
 import { onHubRuntimeEvent, recordHubRuntimeActivity } from 'dsh-memory-hub-core/runtime'
@@ -187,6 +187,261 @@ export function apply(ctx, config = {}) {
 	const settingFlag = (key, fallback) => {
 		const v = cfg.hubSettings?.values?.()?.[key]
 		return typeof v === 'boolean' ? v : fallback
+	}
+
+	// ===== v2.9.0：轮末自动写入（记忆 / 笔记 / skill） =====
+	// v2.9.4：默认开。开启后每轮 turn/end 自检时，用当前会话的**实际模型选择**调一次模型，
+	// 让它按 content-routing 规则从本轮正文挑出值得长期保留的条目，直接落盘。
+	// v2.9.6：调试落点降级——正常写入只记一行 `written`，跳过与失败原因照常全记（便于复现，又不天天写盘）；
+	//        提示词注入已有条目名，避免每轮重复生成同义记忆。
+	const AUTO_WRITE_DEBUG_MAX_BYTES = 256 * 1024
+	const autoWriteDebugFile = () => join(cfg.memoryDir || join(dshHome(), 'memory'), '_user', 'auto-write-debug.log')
+	const autoWriteDebug = (stage, detail = {}) => {
+		try {
+			const file = autoWriteDebugFile()
+			mkdirSync(dirname(file), { recursive: true })
+			try {
+				if (statSync(file).size > AUTO_WRITE_DEBUG_MAX_BYTES) writeFileSync(file, '', 'utf8')
+			} catch {}
+			appendFileSync(file, `${new Date().toISOString()} ${stage} ${JSON.stringify(detail)}\n`, 'utf8')
+		} catch {}
+	}
+	const autoWriteTargets = () => {
+		const v = cfg.hubSettings?.values?.()?.autoWriteTargets
+		return Array.isArray(v) && v.length > 0 ? v : ['memory', 'notes', 'skills']
+	}
+	const autoWriteMax = () => {
+		const n = cfg.hubSettings?.values?.()?.autoWriteMaxItems
+		return Number.isInteger(n) && n >= 1 ? Math.min(n, 10) : 3
+	}
+	const autoSlug = (s, fallback) => {
+		const t = String(s || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}_-]+/gu, '').slice(0, 60)
+		return t || (fallback + '-' + Date.now())
+	}
+	/** v2.9.6：已有记忆名与笔记标题（喂给模型避重，最多 120 条；只取文件名，不读正文）。 */
+	const existingEntryNames = () => {
+		const home = dshHome()
+		const names = []
+		const pushName = (file) => {
+			if (!file.endsWith('.md') || names.length >= 120) return
+			const base = file.slice(0, -3)
+			if (base === 'MEMORY' || base.startsWith('auto-write-debug')) return
+			names.push(base)
+		}
+		try {
+			for (const e of readdirSync(join(cfg.memoryDir || join(home, 'memory'), '_user'), { withFileTypes: true })) {
+				if (e.isFile()) pushName(e.name)
+			}
+		} catch {}
+		const walk = (dir, depth) => {
+			if (names.length >= 120 || depth > 4) return
+			let entries
+			try {
+				entries = readdirSync(dir, { withFileTypes: true })
+			} catch {
+				return
+			}
+			for (const e of entries) {
+				if (names.length >= 120) return
+				if (e.isDirectory()) walk(join(dir, e.name), depth + 1)
+				else if (e.isFile()) pushName(e.name)
+			}
+		}
+		walk(cfg.notesDir || join(home, 'notes'), 0)
+		return names
+	}
+	const AUTO_WRITE_PROMPT = (transcript, targets, max, existing = []) => [
+		'你是记忆中枢的自动写入器。从下面这一轮对话里挑出**确实值得长期保留**的条目，按载体分流。只输出一个 JSON 对象，不要解释。',
+		'',
+		'载体规则：',
+		'- memory：跨会话常驻的事实与规则——用户身份/偏好、被确认的工作方式纠错、进行中的项目目标与约束、外部资源指针。',
+		'- notes：低频查阅的技术方法/流程/边界条件/教训/验证数据，frontmatter 用 title/tags/triggers。',
+		'- skills：可反复执行的操作 SOP（只有在确实是一套重复步骤时才写，格式 name/description/content）。',
+		'',
+		'输出格式：',
+		'{"memories":[{"name":"kebab-case-名","description":"<=160字","type":"user|feedback|project|reference","scope":"user","body":"markdown 正文"}],',
+		' "notes":[{"title":"标题","content":"markdown 正文","tags":["标签"],"triggers":["触发场景词"]}],',
+		' "skills":[{"name":"技能名","description":"<=160字","content":"SKILL.md 正文"}]}',
+		'',
+		`约束：目标载体 ${targets.join('/')}；总共最多 ${max} 条；没有值得留的就给空数组；不要写一次性文件名、会话 ID、时间戳这类现场值。`,
+		existing.length > 0
+			? `已有条目名（已被记录，不要新建同义重复项，宁可不写）：${existing.slice(0, 120).join('、')}`
+			: '已有条目名（本轮没有可查的既有条目）。',
+		'',
+		'本轮对话正文：',
+		transcript,
+	].join('\n')
+	const parseAutoWrite = (text) => {
+		const use = (s) => {
+			try {
+				const data = JSON.parse(s)
+				return data !== null && typeof data === 'object' ? data : null
+			} catch {
+				return null
+			}
+		}
+		const a = text.indexOf('{')
+		if (a < 0) return null
+		const b = text.lastIndexOf('}')
+		if (b > a) {
+			const whole = use(text.slice(a, b + 1))
+			if (whole !== null) return whole
+		}
+		// v2.9.5：流被中断时输出可能截断（finish=error/aborted/max-tokens），从末尾逐个右括号回退尝试，
+		// 能救回前几条完整条目，好过整段丢弃（v2.9.4 的首个真机执行就栽在这里）。
+		let tries = 0
+		for (let i = text.length - 1; i > a && tries < 40; i -= 1) {
+			if (text[i] !== '}') continue
+			tries += 1
+			const head = text.slice(a, i + 1)
+			// 顶层对象被截断时，右括号之后的容器闭合也一并补齐（'"memories":[{...}]' + '}'）。
+			for (const suffix of ['', '}', ']}', '}]}', '}]}]']) {
+				const rescued = use(head + suffix)
+				if (rescued !== null) return rescued
+			}
+		}
+		return null
+	}
+	const writeAutoEntries = (data, targets, max) => {
+		const home = dshHome()
+		const limit = Math.min(max, 10)
+		const on = (k) => targets.includes(k)
+		const errors = []
+		let written = 0
+		if (on('memory')) {
+			const dir = join(cfg.memoryDir || join(home, 'memory'), '_user')
+			for (const m of Array.isArray(data.memories) ? data.memories.slice(0, limit) : []) {
+				if (!m || typeof m.name !== 'string' || typeof m.body !== 'string') continue
+				try {
+					mkdirSync(dir, { recursive: true })
+					writeFileSync(join(dir, autoSlug(m.name, 'memory') + '.md'),
+						'---\nname: ' + m.name + '\ndescription: ' + String(m.description || '').replace(/\n/g, ' ') +
+						'\ntype: ' + (m.type || 'reference') + '\nscope: user\n---\n\n' + m.body + '\n', 'utf8')
+					written++
+				} catch (error) {
+					errors.push(`memory:${m.name}:${error instanceof Error ? error.message : String(error)}`)
+				}
+			}
+		}
+		if (on('notes')) {
+			const dir = cfg.notesDir || join(home, 'notes')
+			for (const n of Array.isArray(data.notes) ? data.notes.slice(0, limit) : []) {
+				if (!n || typeof n.title !== 'string' || typeof n.content !== 'string') continue
+				try {
+					mkdirSync(dir, { recursive: true })
+					const tags = Array.isArray(n.tags) ? n.tags.map((x) => String(x)).join(', ') : ''
+					const triggers = Array.isArray(n.triggers) ? n.triggers.map((x) => String(x)).join(', ') : ''
+					writeFileSync(join(dir, autoSlug(n.title, 'note') + '.md'),
+						'---\ntitle: ' + n.title + '\ntags: [' + tags + ']\ntriggers: [' + triggers + ']\n---\n\n# ' + n.title + '\n\n' + n.content + '\n', 'utf8')
+					written++
+				} catch (error) {
+					errors.push(`note:${n.title}:${error instanceof Error ? error.message : String(error)}`)
+				}
+			}
+		}
+		if (on('skills')) {
+			const root = join(home, 'skills')
+			for (const s of Array.isArray(data.skills) ? data.skills.slice(0, limit) : []) {
+				if (!s || typeof s.name !== 'string' || typeof s.content !== 'string') continue
+				try {
+					const dir = join(root, autoSlug(s.name, 'skill'))
+					mkdirSync(dir, { recursive: true })
+					writeFileSync(join(dir, 'SKILL.md'),
+						'---\nname: ' + s.name + '\ndescription: ' + String(s.description || '').replace(/\n/g, ' ') + '\n---\n\n' + s.content + '\n', 'utf8')
+					written++
+				} catch (error) {
+					errors.push(`skill:${s.name}:${error instanceof Error ? error.message : String(error)}`)
+				}
+			}
+		}
+		return { written, errors }
+	}
+	const autoWrite = (session, reason) => {
+		try {
+			if (reason !== 'turn/end') return
+			if (!settingFlag('autoWriteEnabled', false)) return
+			const agent = ctx.get('agents')?.get?.(session.id)
+			if (agent === undefined) {
+				autoWriteDebug('skip:agent-missing', { sessionId: session.id })
+				return
+			}
+			// v2.9.4：模型路由以会话实际记录的选择为准，AgentOptions 只在完全没有选择时兜底。
+			// 旧实现只读 options，用户切换过模型（或由默认模型插件记录选择）时 options 为空 → 静默返回。
+			const selection = agent.model?.current?.() ?? null
+			const provider = selection?.provider ?? agent.options?.provider
+			const model = selection?.model ?? agent.options?.model
+			if (!provider || !model) {
+				autoWriteDebug('skip:no-route', { sessionId: session.id, hasSelection: selection !== null, options: agent.options ?? null })
+				return
+			}
+			const llm = ctx.get('llm')
+			if (llm === undefined) {
+				autoWriteDebug('skip:llm-missing', { provider, model })
+				return
+			}
+			const transcript = textsFor(session).slice(-6).join('\n\n')
+			if (transcript.trim() === '') {
+				autoWriteDebug('skip:empty-transcript', { provider, model })
+				return
+			}
+			const targets = autoWriteTargets()
+			const max = autoWriteMax()
+			const prompt = AUTO_WRITE_PROMPT(transcript.slice(0, 24000), targets, max, existingEntryNames())
+			setTimeout(async () => {
+				try {
+					const assembler = new BlockAssembler()
+					const request = {
+						provider,
+						model,
+						messages: [createUserMessage({ content: [{ type: 'text', text: prompt }], source: { kind: 'dsh-recall-check' } })],
+						maxTokens: 3000,
+						sessionId: session.id,
+					}
+					for await (const chunk of llm.stream(request)) assembler.push(chunk)
+					const finish = assembler.finish
+					const finishKind = finish?.kind
+					const out = assembler.blocks().filter((b) => b.type === 'text').map((b) => b.text).join('\n')
+					if (finishKind !== 'stop') {
+						const failure = finish?.failure
+						autoWriteDebug('stream-not-stop', {
+							finishKind,
+							failure: failure === undefined ? undefined : {
+								message: String(failure.message ?? ''),
+								code: failure.code,
+								status: failure.status,
+								providerRetryAfterMs: failure.providerRetryAfterMs,
+								requestId: failure.requestId,
+							},
+							outChars: out.length,
+							head: out.slice(0, 200),
+						})
+					}
+					// v2.9.5：中断（error/aborted/max-tokens）也保留已产出的文本去解析，parseAutoWrite 会做截断容错。
+					if (out.trim() === '') {
+						autoWriteDebug('empty-output', { finishKind })
+						return
+					}
+					const data = parseAutoWrite(out)
+					if (data === null) {
+						autoWriteDebug('parse-fail', { finishKind, outChars: out.length, head: out.slice(0, 200), tail: out.slice(-200) })
+						return
+					}
+					const result = writeAutoEntries(data, targets, max)
+					autoWriteDebug('written', {
+						finishKind, written: result.written, errors: result.errors,
+						provider, model, chars: transcript.length, targets,
+					})
+					try {
+						recordHubRuntimeActivity(cfg.runtime, 'auto-write', { sessionId: session.id, written: result.written, finishKind })
+					} catch {}
+					ctx.logger?.info?.(`[dsh-recall-check] auto-write: ${result.written} entr${result.written === 1 ? 'y' : 'ies'} (finish=${finishKind})`)
+				} catch (error) {
+					autoWriteDebug('stream-error', { message: error instanceof Error ? error.message : String(error) })
+				}
+			}, 0)
+		} catch (error) {
+			autoWriteDebug('outer-error', { message: error instanceof Error ? error.message : String(error) })
+		}
 	}
 
 	/**
@@ -377,6 +632,7 @@ export function apply(ctx, config = {}) {
 	 */
 	const selfCheck = (session, reason) => {
 		try {
+			autoWrite(session, reason)
 			const result = checkSession(session, cfg, textsFor(session))
 			const turnState = reason === 'turn/end' ? noteTurnText(session) : null
 			if (result.missing.length === 0) {

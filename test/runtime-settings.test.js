@@ -725,7 +725,9 @@ test('v2.1.0：交接前不再自动调用整理 LLM；只有显式开启后的�
     assert.equal(llmRequests.length, 0)
 
     // 即使显式打开 autoSummarize，自动交接阈值也不触发任何整理 LLM（P0-2）
-    const enabled = await callRoute(route, { method: 'POST', body: { patch: { autoSummarize: true } } })
+    // 本用例只验证「交接 / 手动整理」，v2.9.0 起轮末自动写入默认开且会另调一次模型，
+    // 这里显式关掉自动写入，让 llmRequests 的计数只反映整理调用。
+    const enabled = await callRoute(route, { method: 'POST', body: { patch: { autoSummarize: true, autoWriteEnabled: false } } })
     assert.equal(enabled.status, 200)
     emit('turn/end', { turn: 1 })
     const nudged = await waitFor(() => prompts.length === 1)
@@ -981,6 +983,112 @@ test('v2.8.0：有候选时只发一条候选提醒（不叠加仅复盘）；re
     emit('turn/end')
     await new Promise((resolve) => setTimeout(resolve, 60))
     assert.equal(injected.length, 2, 'recallInjectReminder=false 时不注入（含仅结论复盘提醒）')
+  } finally {
+    h.restore()
+  }
+})
+
+test('v2.9.4：AgentOptions 为空但会话有记录的模型选择时，轮末自动写入仍调用模型并落盘', async () => {
+  const requests = []
+  const payload = [
+    '{"memories":[{"name":"auto-write-route-fallback","description":"自动写入的路由以会话记录为准","type":"project",',
+    '"body":"轮末自动写入取会话记录的模型选择，AgentOptions 只在无选择时兜底。"}],',
+    '"notes":[{"title":"自动写入路由探针","content":"轮末自动写入确实落盘了。","tags":["probe"],"triggers":["自动写入探针"]}],',
+    '"skills":[]}',
+  ].join('')
+  const h = await mount({}, {
+    agents: {
+      get: () => ({
+        options: {},
+        model: { current: () => ({ provider: 'rec-route-provider', model: 'rec-route-model' }) },
+      }),
+    },
+    llm: {
+      stream: async function* (request) {
+        requests.push(request)
+        yield { type: 'text-delta', index: 0, text: payload }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  })
+  try {
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = []
+    const session = { id: 'session-rt09', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(session, { type, seq: events.length + 1, time: Date.now(), data })
+    }
+    events.push({
+      type: 'assistant/message', seq: 1, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '这轮定下一条约定：轮末自动写入按会话记录的模型选择调用。' }] } },
+    })
+    emit('assistant/message', events[0].data)
+    emit('turn/end')
+
+    const done = await waitFor(() => (requests.length === 1 ? requests[0] : undefined))
+    assert.ok(done, '轮末应调用一次模型（AgentOptions 为空不再是拦截条件）')
+    assert.equal(done.provider, 'rec-route-provider')
+    assert.equal(done.model, 'rec-route-model')
+    assert.equal(done.sessionId, 'session-rt09')
+
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    const memoryFile = join(h.memory, '_user', 'auto-write-route-fallback.md')
+    assert.ok(existsSync(memoryFile), '记忆应写入 memory/_user')
+    assert.match(readFileSync(memoryFile, 'utf8'), /^---\nname: auto-write-route-fallback/)
+    const noteFile = join(h.notes, '自动写入路由探针.md')
+    assert.ok(existsSync(noteFile), '笔记应写入笔记库')
+    const debugFile = join(h.memory, '_user', 'auto-write-debug.log')
+    assert.ok(existsSync(debugFile), '调试落点应写入执行记录')
+    assert.match(readFileSync(debugFile, 'utf8'), / written /)
+  } finally {
+    h.restore()
+  }
+})
+
+test('v2.9.5：流被中断（finish=error）且 JSON 截断时，仍救回前几条并落盘', async () => {
+  // 真机首个执行就是 finish=error：模型已输出 792 字符但被中断，v2.9.4 直接丢弃。
+  const truncated = '{"memories":[{"name":"auto-write-partial","description":"截断也能救回","type":"project",'
+    + '"body":"条目甲完整。"}], "notes":[{"title":"截断笔记","content":"乙条目被截断'
+  const h = await mount({}, {
+    agents: {
+      get: () => ({
+        options: { provider: 'rec-route-provider', model: 'rec-route-model' },
+        model: { current: () => ({ provider: 'rec-route-provider', model: 'rec-route-model' }) },
+      }),
+    },
+    llm: {
+      stream: async function* () {
+        yield { type: 'text-delta', index: 0, text: truncated }
+        yield { type: 'finish', reason: { kind: 'error', failure: { message: 'upstream reset', code: 'provider-error', status: 502 } } }
+      },
+    },
+  })
+  try {
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = []
+    const session = { id: 'session-rt10', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(session, { type, seq: events.length + 1, time: Date.now(), data })
+    }
+    events.push({
+      type: 'assistant/message', seq: 1, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '这轮只记一条：中断也要救回已写出的完整条目。' }] } },
+    })
+    emit('assistant/message', events[0].data)
+    emit('turn/end')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    const memoryFile = join(h.memory, '_user', 'auto-write-partial.md')
+    assert.ok(existsSync(memoryFile), '中断时也应写入截断前完整的记忆条目')
+    assert.match(readFileSync(memoryFile, 'utf8'), /name: auto-write-partial/)
+    const debugText = readFileSync(join(h.memory, '_user', 'auto-write-debug.log'), 'utf8')
+    assert.match(debugText, /stream-not-stop/, '中断原因应写进调试日志')
+    assert.match(debugText, /upstream reset/, '日志应带上失败消息')
+    assert.match(debugText, /written/, '救回后的写入结果应记录')
   } finally {
     h.restore()
   }

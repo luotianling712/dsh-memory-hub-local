@@ -6,7 +6,7 @@ import { apply as applyHost } from './lib/recall-check-host.js'
 import { acquireHubRuntime, hubRuntimeOfSettings } from 'dsh-memory-hub-core/runtime'
 
 export const name = 'dsh-memory-hub-recall-check'
-export const inject = ['tools', 'systemPrompt', 'webServer']
+export const inject = ['tools', 'systemPrompt', 'webServer', 'llm', 'agents']
 
 export const Config = z.object({
   memoryDir: z.string(),

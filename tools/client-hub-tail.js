@@ -52,6 +52,9 @@
       prefsRecallOnTurnEnd: '每轮回答结束后也自动检查记忆遗漏（默认开；每轮都跑，可显式关闭）',
       prefsRecallInjectReminder: '检查发现遗漏时在下一轮提醒我',
       prefsRecallDedupe: '同一会话内已提醒过的内容不重复提醒',
+      prefsAutoWriteEnabled: '轮末自动把值得保留的结论写入记忆、笔记或 skill（默认关；开启后每轮结束调用一次模型）',
+      prefsAutoWriteTargets: '自动写入的目标载体（memory / notes / skills）',
+      prefsAutoWriteMaxItems: '每次自动写入最多几条',
       prefsSave: '保存设置',
       prefsSaved: '设置已保存，立即生效。',
       prefsSaveFailed: '保存设置失败',
@@ -276,6 +279,9 @@
       prefsRecallOnTurnEnd: 'Also run the recall check after every turn (on by default; each turn when on)',
       prefsRecallInjectReminder: 'Remind me in the next turn when gaps are found',
       prefsRecallDedupe: 'Within a session, never repeat a reminder already shown',
+      prefsAutoWriteEnabled: 'After each turn, write durable conclusions into memory, notes or a skill (off by default; one model call per turn when on)',
+      prefsAutoWriteTargets: 'Targets for automatic writes (memory / notes / skills)',
+      prefsAutoWriteMaxItems: 'Max entries per run',
       prefsSave: 'Save settings',
       prefsSaved: 'Settings saved and applied.',
       prefsSaveFailed: 'Failed to save settings',
@@ -1270,7 +1276,7 @@
       handoff: ['handoffEnabled', 'handoffThresholdRatio', 'handoffThresholdTokens', 'handoffCooldownMs'],
       sessions: ['cleanupDays', 'sessionListLimit'],
       vault: ['backupEnabled', 'backupKeep', 'backupHourlyHours', 'backupDailyDays', 'backupIntervalMinutes'],
-      general: ['recallReportLimit', 'recallEnabled', 'recallOnTurnEnd', 'recallInjectReminder', 'recallDedupe'],
+      general: ['recallReportLimit', 'recallEnabled', 'recallOnTurnEnd', 'recallInjectReminder', 'recallDedupe', 'autoWriteEnabled', 'autoWriteTargets', 'autoWriteMaxItems'],
     }
     const PREF_ORDER = Object.values(PREF_GROUPS).flat()
 
@@ -1433,6 +1439,9 @@
         recallOnTurnEnd: t('prefsRecallOnTurnEnd'),
         recallInjectReminder: t('prefsRecallInjectReminder'),
         recallDedupe: t('prefsRecallDedupe'),
+        autoWriteEnabled: t('prefsAutoWriteEnabled'),
+        autoWriteTargets: t('prefsAutoWriteTargets'),
+        autoWriteMaxItems: t('prefsAutoWriteMaxItems'),
         backupEnabled: t('prefsBackupEnabled'),
         backupKeep: t('prefsBackupKeep'),
         backupHourlyHours: t('prefsBackupHourlyHours'),
