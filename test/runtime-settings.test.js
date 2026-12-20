@@ -1037,6 +1037,7 @@ test('v2.9.4：AgentOptions 为空但会话有记录的模型选择时，轮末�
     const memoryFile = join(h.memory, '_user', 'auto-write-route-fallback.md')
     assert.ok(existsSync(memoryFile), '记忆应写入 memory/_user')
     assert.match(readFileSync(memoryFile, 'utf8'), /^---\nname: auto-write-route-fallback/)
+    // v2.9.10：目录不存在时不凭空造目录，笔记落根目录（真实环境的「记忆中枢」目录存在时会归入其中）
     const noteFile = join(h.notes, '自动写入路由探针.md')
     assert.ok(existsSync(noteFile), '笔记应写入笔记库')
     const debugFile = join(h.memory, '_user', 'auto-write-debug.log')
@@ -1181,6 +1182,118 @@ test('v2.9.8：写入侧跳过同名条目，不覆盖已有记忆', async () =>
 
     assert.equal(readFileSync(seed, 'utf8'), original, '同名条目不应被覆盖')
     assert.match(readFileSync(join(h.memory, '_user', 'auto-write-debug.log'), 'utf8'), /skipped/)
+  } finally {
+    h.restore()
+  }
+})
+
+test('v2.9.9：自动写入的笔记按现有文件夹归纳，匹配不到才放根目录', async () => {
+  const entries = [
+    { title: 'DSH 插件热修流程', content: '私改插件的方法。', tags: ['DSH'], triggers: ['插件热修'] },
+    { title: '插件热修的另一条记录', content: '标题不含目录名，靠语义兜底。', tags: [], triggers: ['插件热修'] },
+    { title: '泛泛的一条笔记', content: '没有归属线索。', tags: [], triggers: [] },
+  ]
+  const h = await mount({}, {
+    agents: {
+      get: () => ({
+        options: { provider: 'rec-route-provider', model: 'rec-route-model' },
+        model: { current: () => ({ provider: 'rec-route-provider', model: 'rec-route-model' }) },
+      }),
+    },
+    llm: {
+      stream: async function* () {
+        yield { type: 'text-delta', index: 0, text: JSON.stringify({ memories: [], notes: entries, skills: [] }) }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  })
+  try {
+    for (const rel of ['DSH', join('DSH', '插件与热修')]) mkdirSync(join(h.notes, rel), { recursive: true })
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = []
+    const session = { id: 'session-rt13', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(session, { type, seq: events.length + 1, time: Date.now(), data })
+    }
+    events.push({
+      type: 'assistant/message', seq: 1, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '这轮讲了三类做法：插件热修、外部工具用法，以及一条泛笔记。' }] } },
+    })
+    emit('assistant/message', events[0].data)
+    emit('turn/end')
+    await new Promise((resolve) => setTimeout(resolve, 150))
+
+    assert.ok(existsSync(join(h.notes, 'DSH', 'DSH-插件热修流程.md')), '标题含目录名的笔记应归入该目录')
+    assert.ok(existsSync(join(h.notes, 'DSH', '插件热修的另一条记录.md')), '标题不含目录名时按语义兜底归入 DSH')
+    const rootNote = join(h.notes, '泛泛的一条笔记.md')
+    assert.ok(existsSync(rootNote), '无线索的笔记放根目录')
+    assert.ok(!existsSync(join(h.notes, 'DSH', '外部工具-使用说明.md')), '不应把第二条误归入 DSH')
+    const debugText = readFileSync(join(h.memory, '_user', 'auto-write-debug.log'), 'utf8')
+    assert.match(debugText, /noteFolders/, '日志应记录笔记归入的目录')
+  } finally {
+    h.restore()
+  }
+})
+
+test('v2.9.11：宿主持有 memory_write 工具时，记忆走工具写入（以便重建索引）', async () => {
+  const toolCalls = []
+  const h = await mount({}, {
+    agents: {
+      get: () => ({
+        options: { provider: 'rec-route-provider', model: 'rec-route-model' },
+        model: { current: () => ({ provider: 'rec-route-provider', model: 'rec-route-model' }) },
+      }),
+    },
+    llm: {
+      stream: async function* () {
+        yield {
+          type: 'text-delta',
+          index: 0,
+          text: JSON.stringify({
+            memories: [{ name: 'via-tool-memory', description: '走工具写入', type: 'reference', body: '经 memory_write 写入，索引随之重建。' }],
+            notes: [{ title: '工具路径笔记', content: '笔记仍落盘。', tags: ['probe'], triggers: ['工具路径'] }],
+            skills: [],
+          }),
+        }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  })
+  try {
+    h.ctx.tools.get = () => ({
+      name: 'memory_write',
+      execute: async (args, exec) => {
+        toolCalls.push({ args, hasAgent: exec?.agent !== undefined })
+        return { operation: 'create', name: args.name, scope: args.scope }
+      },
+    })
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = []
+    const session = { id: 'session-rt14', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(session, { type, seq: events.length + 1, time: Date.now(), data })
+    }
+    events.push({
+      type: 'assistant/message', seq: 1, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '这轮定下：记忆写入统一走工具，索引才会跟着更新。' }] } },
+    })
+    emit('assistant/message', events[0].data)
+    emit('turn/end')
+    await new Promise((resolve) => setTimeout(resolve, 150))
+
+    assert.equal(toolCalls.length, 1, '应调用一次 memory_write 工具')
+    assert.equal(toolCalls[0].args.name, 'via-tool-memory')
+    assert.equal(toolCalls[0].args.scope, 'user')
+    assert.equal(toolCalls[0].args.type, 'reference')
+    assert.ok(toolCalls[0].hasAgent, '应把 agent 传给工具')
+    assert.ok(!existsSync(join(h.memory, '_user', 'via-tool-memory.md')), '走工具时不应再直写记忆文件')
+    assert.ok(existsSync(join(h.notes, '工具路径笔记.md')), '笔记仍按文件落盘')
+    const debugText = readFileSync(join(h.memory, '_user', 'auto-write-debug.log'), 'utf8')
+    assert.match(debugText, /"memoryVia":"tool"/, '日志应标明写入方式')
   } finally {
     h.restore()
   }

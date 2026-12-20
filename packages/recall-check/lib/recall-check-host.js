@@ -218,22 +218,25 @@ export function apply(ctx, config = {}) {
 		const t = String(s || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^\p{L}\p{N}_-]+/gu, '').slice(0, 60)
 		return t || (fallback + '-' + Date.now())
 	}
-	/** v2.9.6：已有记忆名与笔记标题（喂给模型避重，最多 60 条；只取文件名，不读正文）。 */
+	/**
+	 * 已有条目 id 集合（只取文件名/相对路径，不读正文）。
+	 * memory 段返回 `<name>`；notes 段返回 `<folder>/<name>`（v2.9.9 起按目录区分，避免不同目录同名误判）。
+	 */
 	const existingEntryNames = () => {
 		const home = dshHome()
 		const names = []
-		const pushName = (file) => {
+		const pushName = (file, rel = '') => {
 			if (!file.endsWith('.md') || names.length >= 60) return
 			const base = file.slice(0, -3)
 			if (base === 'MEMORY' || base.startsWith('auto-write-debug')) return
-			names.push(base)
+			names.push(rel === '' ? base : `${rel}/${base}`)
 		}
 		try {
 			for (const e of readdirSync(join(cfg.memoryDir || join(home, 'memory'), '_user'), { withFileTypes: true })) {
 				if (e.isFile()) pushName(e.name)
 			}
 		} catch {}
-		const walk = (dir, depth) => {
+		const walk = (dir, depth, rel) => {
 			if (names.length >= 60 || depth > 4) return
 			let entries
 			try {
@@ -243,12 +246,67 @@ export function apply(ctx, config = {}) {
 			}
 			for (const e of entries) {
 				if (names.length >= 60) return
-				if (e.isDirectory()) walk(join(dir, e.name), depth + 1)
-				else if (e.isFile()) pushName(e.name)
+				if (e.isDirectory()) {
+					if (e.name.startsWith('.')) continue
+					walk(join(dir, e.name), depth + 1, rel === '' ? e.name : `${rel}/${e.name}`)
+				} else if (e.isFile()) pushName(e.name, rel)
 			}
 		}
-		walk(cfg.notesDir || join(home, 'notes'), 0)
+		walk(cfg.notesDir || join(home, 'notes'), 0, '')
 		return names
+	}
+	/** v2.9.9：笔记库现有目录（最多 30 个，跳过点目录与附件目录）。 */
+	const noteFolders = () => {
+		const root = cfg.notesDir || join(dshHome(), 'notes')
+		const folders = []
+		const walk = (dir, rel, depth) => {
+			if (folders.length >= 30 || depth > 2) return
+			let entries
+			try {
+				entries = readdirSync(dir, { withFileTypes: true })
+			} catch {
+				return
+			}
+			for (const e of entries) {
+				if (folders.length >= 30) return
+				if (!e.isDirectory() || e.name.startsWith('.') || e.name === 'attachments') continue
+				const path = rel === '' ? e.name : `${rel}/${e.name}`
+				folders.push({ path, name: e.name })
+				walk(join(dir, e.name), path, depth + 1)
+			}
+		}
+		walk(root, '', 0)
+		return folders
+	}
+	/**
+	 * v2.9.9：把自动写入的笔记归到现有文件夹。
+	 * 先按「目录名出现在标题/触发词/标签里」匹配（同名取更深的那个），再按固定兜底规则；
+	 * 都不命中就放回根目录。只看文件系统事实，不往提示词里塞清单。
+	 */
+	const NOTE_FOLDER_HINTS = [
+		{ folder: '记忆中枢', re: /记忆中枢|自动写入|recall|auto-write|memory-hub|笔记库|记忆库/i },
+		{ folder: '外部工具', re: /dlsite|ocr|word|\bcom\b|cremator|prts|chrome|浏览器|爬虫|模板|翻译|pywinauto|trados/i },
+		{ folder: 'DSH', re: /\bdsh\b|插件|热修|机制|配置|会话|web\s?gui|启动|bundle|技能|skill/i },
+	]
+	const noteFolderFor = (note) => {
+		const hay = [
+			String(note.title ?? ''),
+			Array.isArray(note.triggers) ? note.triggers.join(' ') : '',
+			Array.isArray(note.tags) ? note.tags.join(' ') : '',
+		].join(' ')
+		const folders = noteFolders()
+		let matched = null
+		for (const folder of folders) {
+			if (folder.name.length < 2 || !hay.includes(folder.name)) continue
+			if (matched === null || folder.name.length > matched.name.length) matched = folder
+		}
+		if (matched !== null) return matched.path
+		// v2.9.10：目录名没直接命中时按语义兜底，但只在目标目录确实存在时才用（不凭空造目录）。
+		const available = new Set(folders.map((folder) => folder.path))
+		for (const hint of NOTE_FOLDER_HINTS) {
+			if (hint.re.test(hay) && available.has(hint.folder)) return hint.folder
+		}
+		return ''
 	}
 	const AUTO_WRITE_PROMPT = (transcript, targets, max) => [
 		'你是记忆中枢的自动写入器。从下面这一轮对话里挑出**确实值得长期保留**的条目，按载体分流。只输出一个 JSON 对象，不要解释。',
@@ -300,14 +358,20 @@ export function apply(ctx, config = {}) {
 		}
 		return null
 	}
-	const writeAutoEntries = (data, targets, max) => {
+	const writeAutoEntries = async (data, targets, max, agent) => {
 		const home = dshHome()
 		const limit = Math.min(max, 10)
 		const on = (k) => targets.includes(k)
 		const errors = []
 		const skipped = []
+		const noteFoldersWritten = []
 		// v2.9.8：避重改到写入侧——已有同名条目就跳过，不覆盖、也不依赖模型自己认出来。
 		const existingNames = new Set(existingEntryNames().map((n) => n.toLowerCase()))
+		// v2.9.11：记忆优先走宿主注册的 memory_write 工具——它会重建 MEMORY.md 索引并做长度/scope 校验；
+		// 直接写文件会绕过索引重建，导致注入内容与磁盘不一致（memory-lint 报「索引条数 ≠ 磁盘条数」）。
+		const memoryTool = typeof ctx.tools?.get === 'function' ? ctx.tools.get('memory_write') : undefined
+		const memoryViaTool = []
+		const useMemoryTool = memoryTool !== undefined && typeof memoryTool.execute === 'function' && agent !== undefined
 		let written = 0
 		if (on('memory')) {
 			const dir = join(cfg.memoryDir || join(home, 'memory'), '_user')
@@ -316,6 +380,24 @@ export function apply(ctx, config = {}) {
 				const slug = autoSlug(m.name, 'memory')
 				if (existingNames.has(slug.toLowerCase())) {
 					skipped.push(`memory:${slug}`)
+					continue
+				}
+				if (useMemoryTool) {
+					try {
+						await memoryTool.execute({
+							name: slug,
+							description: String(m.description ?? '').replace(/\n/g, ' ').slice(0, 160),
+							type: m.type ?? 'reference',
+							body: m.body,
+							scope: 'user',
+						}, { agent })
+						existingNames.add(slug.toLowerCase())
+						memoryViaTool.push(slug)
+						written++
+					} catch (error) {
+						// 工具拒绝（超长/格式/权限）时不回退写文件——否则等于绕过校验又制造索引不一致。
+						errors.push(`memory-tool:${slug}:${error instanceof Error ? error.message : String(error)}`)
+					}
 					continue
 				}
 				try {
@@ -331,21 +413,25 @@ export function apply(ctx, config = {}) {
 			}
 		}
 		if (on('notes')) {
-			const dir = cfg.notesDir || join(home, 'notes')
+			const root = cfg.notesDir || join(home, 'notes')
 			for (const n of Array.isArray(data.notes) ? data.notes.slice(0, limit) : []) {
 				if (!n || typeof n.title !== 'string' || typeof n.content !== 'string') continue
 				const slug = autoSlug(n.title, 'note')
-				if (existingNames.has(slug.toLowerCase())) {
-					skipped.push(`note:${slug}`)
+				const folder = noteFolderFor(n)
+				const id = folder === '' ? slug : `${folder}/${slug}`
+				if (existingNames.has(id.toLowerCase())) {
+					skipped.push(`note:${id}`)
 					continue
 				}
 				try {
+					const dir = folder === '' ? root : join(root, folder)
 					mkdirSync(dir, { recursive: true })
 					const tags = Array.isArray(n.tags) ? n.tags.map((x) => String(x)).join(', ') : ''
 					const triggers = Array.isArray(n.triggers) ? n.triggers.map((x) => String(x)).join(', ') : ''
 					writeFileSync(join(dir, slug + '.md'),
 						'---\ntitle: ' + n.title + '\ntags: [' + tags + ']\ntriggers: [' + triggers + ']\n---\n\n# ' + n.title + '\n\n' + n.content + '\n', 'utf8')
-					existingNames.add(slug.toLowerCase())
+					existingNames.add(id.toLowerCase())
+					noteFoldersWritten.push(folder === '' ? '(root)' : folder)
 					written++
 				} catch (error) {
 					errors.push(`note:${n.title}:${error instanceof Error ? error.message : String(error)}`)
@@ -373,7 +459,7 @@ export function apply(ctx, config = {}) {
 				}
 			}
 		}
-		return { written, errors, skipped }
+		return { written, errors, skipped, noteFolders: noteFoldersWritten, memoryVia: useMemoryTool ? 'tool' : 'file', memoryViaTool }
 	}
 	const autoWrite = (session, reason) => {
 		try {
@@ -471,9 +557,10 @@ export function apply(ctx, config = {}) {
 						autoWriteDebug('parse-fail', { finishKind, outChars: out.length, head: out.slice(0, 200), tail: out.slice(-200) })
 						return
 					}
-					const result = writeAutoEntries(data, targets, max)
+					const result = await writeAutoEntries(data, targets, max, agent)
 					autoWriteDebug('written', {
-						finishKind, written: result.written, skipped: result.skipped, errors: result.errors,
+						finishKind, written: result.written, skipped: result.skipped, errors: result.errors, noteFolders: result.noteFolders,
+						memoryVia: result.memoryVia, memoryViaTool: result.memoryViaTool,
 						provider, model, chars: transcript.length, targets,
 					})
 					try {

@@ -3,6 +3,30 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.9.11 — 2026-12-20
+
+**极小更新（自动写入的记忆绕过索引，导致 MEMORY.md 与磁盘条数不一致）**：
+
+- 现象：2.9.9/2.9.10 真机写入后，`memory-lint` 报「条数不一致：MEMORY.md 15 行 / 磁盘 16 个 md」，新记忆不进注入索引。根因是自动写入直接 `writeFileSync` 到 `_user/<slug>.md`，而 `MEMORY.md` 只在「会话首个事件」或「记忆工具写入」时重建（`auto-memory-host.js` 的 `refreshed` 每会话一次），mid-session 直接写文件等于绕过派生索引。
+- 修法（`packages/recall-check/lib/recall-check-host.js`）：记忆改为优先调用宿主注册的 `memory_write` 工具（`ctx.tools.get('memory_write')` + `execute(args, {agent})`），按 `scope:'user'` 写入——索引随工具重建，同时复用长度/格式/权限校验；工具不存在或无 agent 时回退直写文件；工具拒绝（超长/格式/权限）不回落直写，避免再次制造索引不一致。日志 `written` 增加 `memoryVia`（tool/file）与本次走工具的条目名。
+- 测试：新增 v2.9.11 用例（宿主持有 memory_write 时走工具、不落文件、参数含 scope=user、日志标 `memoryVia:"tool"`）；自有 140/140。
+
+## 2.9.10 — 2026-12-20
+
+**极小更新（笔记归档的语义兜底；只在目标目录确实存在时才用）**：
+
+- 背景：2.9.9 只处理「标题里直接出现目录名」的情况，标题没写目录名但明显属于某类的笔记仍会落到根目录。
+- 修法（`packages/recall-check/lib/recall-check-host.js`）：新增三组语义兜底（记忆中枢 / 外部工具 / DSH 及常见同义词），命中且目标目录存在时才使用；目录不存在时不凭空创建目录，宁可放根目录。目录名直接命中仍优先（更深目录优先）。
+- 测试：v2.9.9 用例扩展为「目录名命中 + 语义兜底 + 无线索放根」三条；自有 139/139。
+
+## 2.9.9 — 2026-12-20
+
+**极小更新（自动写入的笔记自动归到现有文件夹）**：
+
+- 起因（用户要求）：自动写入的笔记都落在笔记库根目录，而笔记库本身有文件夹管理，希望写入时自动归纳。
+- 修法（`packages/recall-check/lib/recall-check-host.js`）：新增 `noteFolders()` 与 `noteFolderFor()`——先看标题 / triggers / tags 里是否出现现有目录名（同名取更深的那个，如「插件与热修」优于「DSH」），再按固定兜底（含「记忆中枢 / 自动写入 / recall / auto-write / memory-hub」归 `记忆中枢`），都不命中才放根目录；目录只从磁盘现读（跳过点目录与 attachments），**不往提示词里塞清单**（避免再触发上游 `length`）。避重 key 改为 `folder/slug`，不同目录的同名笔记不再互相误判；日志 `written` 增加 `noteFolders`。
+- 测试：新增 v2.9.9 用例（三条笔记分别归 DSH / 外部工具 / 根目录，且不互相误归）；v2.9.4 用例的笔记落点断言同步到「记忆中枢」目录。自有 139/139。
+
 ## 2.9.8 — 2026-12-20
 
 **极小更新（自动写入连报「Response incomplete: length」：把避重挪到写入侧、给思考块留空间）**：
