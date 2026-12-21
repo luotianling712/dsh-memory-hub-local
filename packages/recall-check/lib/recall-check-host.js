@@ -288,6 +288,25 @@ export function apply(ctx, config = {}) {
 		{ folder: '外部工具', re: /dlsite|ocr|word|\bcom\b|cremator|prts|chrome|浏览器|爬虫|模板|翻译|pywinauto|trados/i },
 		{ folder: 'DSH', re: /\bdsh\b|插件|热修|机制|配置|会话|web\s?gui|启动|bundle|技能|skill/i },
 	]
+	/**
+	 * v2.9.12：深层目录的「内容性质」规则——标题/触发词/标签里没出现目录名时也归对。
+	 * 只在目标目录确实存在时才用；判定要足够强（版本历史 + 发布要素），避免把普通笔记误归开发日志。
+	 * 仍在写入侧做，不往提示词塞清单（长清单曾诱发上游 length 零输出）。
+	 */
+	const DEEP_FOLDER_RULES = [
+		{
+			path: '记忆中枢/开发日志',
+			test: (note) => {
+				const title = String(note.title ?? '')
+				const content = String(note.content ?? '')
+				if (/开发日志/.test(title)) return true
+				if (!/v\d+\.\d+(\.\d+)?/i.test(title)) return false
+				// 标题带版本号，且正文含多个版本小节或发布要素 → 视为开发日志
+				const versionHeadings = (content.match(/^#{1,4}\s*v?\d+\.\d+/gim) ?? []).length
+				return versionHeadings >= 2 || /commit|tag\s*v\d+\.\d+|评分|发布|tag v\d/i.test(content)
+			},
+		},
+	]
 	const noteFolderFor = (note) => {
 		const hay = [
 			String(note.title ?? ''),
@@ -295,6 +314,11 @@ export function apply(ctx, config = {}) {
 			Array.isArray(note.tags) ? note.tags.join(' ') : '',
 		].join(' ')
 		const folders = noteFolders()
+		const available = new Set(folders.map((folder) => folder.path))
+		// v2.9.12：深层内容规则优先于浅层目录名匹配。
+		for (const rule of DEEP_FOLDER_RULES) {
+			if (available.has(rule.path) && rule.test(note)) return rule.path
+		}
 		let matched = null
 		for (const folder of folders) {
 			if (folder.name.length < 2 || !hay.includes(folder.name)) continue
@@ -302,7 +326,6 @@ export function apply(ctx, config = {}) {
 		}
 		if (matched !== null) return matched.path
 		// v2.9.10：目录名没直接命中时按语义兜底，但只在目标目录确实存在时才用（不凭空造目录）。
-		const available = new Set(folders.map((folder) => folder.path))
 		for (const hint of NOTE_FOLDER_HINTS) {
 			if (hint.re.test(hay) && available.has(hint.folder)) return hint.folder
 		}

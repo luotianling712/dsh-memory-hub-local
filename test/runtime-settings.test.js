@@ -1298,3 +1298,52 @@ test('v2.9.11：宿主持有 memory_write 工具时，记忆走工具写入（�
     h.restore()
   }
 })
+
+test('v2.9.12：标题带版本号且正文含多版本小节的笔记，归到「记忆中枢/开发日志」', async () => {
+  const devLog = {
+    title: '记忆中枢 v2.9 自动写入：inject 缺 llm/agents 导致静默不执行',
+    content: ['## v2.9.0 起因', '## v2.9.1 修法', '## v2.9.4 根因', 'commit 9cd543c / tag v2.9.8', '评分 Δ+3.85'].join('\n'),
+    tags: ['记忆中枢', '自动写入'],
+    triggers: ['记忆中枢 自动写入'],
+  }
+  const plain = { title: '普通自动写入笔记', content: '只是规则说明。', tags: ['记忆中枢'], triggers: ['自动写入'] }
+  const h = await mount({}, {
+    agents: {
+      get: () => ({
+        options: { provider: 'rec-route-provider', model: 'rec-route-model' },
+        model: { current: () => ({ provider: 'rec-route-provider', model: 'rec-route-model' }) },
+      }),
+    },
+    llm: {
+      stream: async function* () {
+        yield { type: 'text-delta', index: 0, text: JSON.stringify({ memories: [], notes: [devLog, plain], skills: [] }) }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  })
+  try {
+    mkdirSync(join(h.notes, '记忆中枢', '开发日志'), { recursive: true })
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = []
+    const session = { id: 'session-rt15', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(session, { type, seq: events.length + 1, time: Date.now(), data })
+    }
+    events.push({
+      type: 'assistant/message', seq: 1, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '这轮定下：开发日志按内容性质归到深层目录。' }] } },
+    })
+    emit('assistant/message', events[0].data)
+    emit('turn/end')
+    await new Promise((resolve) => setTimeout(resolve, 150))
+
+    const devLogFile = join(h.notes, '记忆中枢', '开发日志', '记忆中枢-v29-自动写入inject-缺-llmagents-导致静默不执行.md')
+    assert.ok(existsSync(devLogFile), '开发日志应归入深层目录')
+    assert.ok(existsSync(join(h.notes, '记忆中枢', '普通自动写入笔记.md')), '普通笔记仍归浅层「记忆中枢」')
+    assert.match(readFileSync(join(h.memory, '_user', 'auto-write-debug.log'), 'utf8'), /记忆中枢\/开发日志/)
+  } finally {
+    h.restore()
+  }
+})
