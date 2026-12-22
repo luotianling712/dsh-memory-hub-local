@@ -399,6 +399,25 @@ async function notePath(root, id) {
   return vaultPath(root, safe + '.md')
 }
 
+/**
+ * Normalize a note folder (relative to the vault root). v2.13.0: folders may be
+ * created on demand by note creation, so the shape is validated here: at most two
+ * levels, no empty/./.. segments, no path-breaking characters, bounded name length.
+ */
+function normalizeFolder(value) {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim().replace(/^\.?\/+|\/+$/g, '')
+  if (trimmed === '') return ''
+  const parts = trimmed.split('/')
+  if (parts.length > 2) throw new Error('folder 最多两级（如 记忆中枢/开发日志）')
+  for (const part of parts) {
+    if (part === '' || part === '.' || part === '..') throw new Error('invalid folder name')
+    if (/[\\\0:*?"<>|]/.test(part)) throw new Error('invalid folder name')
+    if (part.length > 24) throw new Error('invalid folder name: too long')
+  }
+  return parts.join('/')
+}
+
 /** Read one note by id. */
 async function readNote(root, id) {
   const raw = await readFile(await notePath(root, id), 'utf8')
@@ -409,9 +428,14 @@ async function readNote(root, id) {
 async function createNote(root, input) {
   assertRootReachable(root)
   await mkdir(root, { recursive: true })
-  const folder = typeof input.folder === 'string' ? input.folder : ''
+  const folder = normalizeFolder(input.folder)
   const directory = await vaultPath(root, folder)
-  if (!(await lstat(directory)).isDirectory()) throw new Error('folder does not exist')
+  if (folder === '') {
+    if (!(await lstat(directory)).isDirectory()) throw new Error('folder does not exist')
+  } else {
+    // v2.13.0: create the target folder on demand (validated above, inside the vault).
+    await mkdir(directory, { recursive: true })
+  }
   const title = (typeof input.title === 'string' && input.title.trim()) || '未命名笔记'
   let base = slugify(title)
   let candidate = base
@@ -682,7 +706,7 @@ function buildTools(ctx, root, knowledgeRoots = {}, hubRuntime = undefined) {
     defineTool({
       name: 'note_write',
       description:
-        '写入本地笔记：mode=create 新建（可给 title/tags/content），mode=append 在已有笔记末尾追加（给 id 和 content）。返回笔记 id 与路径，便于在回答里引用。',
+        '写入本地笔记：mode=create 新建（可给 title/tags/content/folder），mode=append 在已有笔记末尾追加（给 id 和 content）。folder 让新笔记归档到笔记库内的文件夹（最多两级，不存在会自动创建），省略则落根目录。返回笔记 id 与路径，便于在回答里引用。',
       parameters: {
         mode: { type: 'string', required: true, description: 'create 或 append' },
         id: { type: 'string', description: 'mode=append 时的目标笔记 id' },
@@ -697,6 +721,10 @@ function buildTools(ctx, root, knowledgeRoots = {}, hubRuntime = undefined) {
           type: 'array',
           items: { type: 'string' },
           description: '触发场景词（可选；写入 frontmatter triggers，供 knowledge_search 按场景直接命中）',
+        },
+        folder: {
+          type: 'string',
+          description: 'mode=create 时归档到笔记库内的文件夹（相对路径，如 记忆中枢/开发日志；最多两级，不存在会自动创建；省略则落根目录）',
         },
       },
       output: {
@@ -733,6 +761,7 @@ function buildTools(ctx, root, knowledgeRoots = {}, hubRuntime = undefined) {
             content: args.content,
             tags: args.tags,
             triggers: args.triggers,
+            folder: args.folder,
           })
           try { recordRecallWrite(`${args.title ?? ''}\n${args.content ?? ''}`, 'note') } catch {}
           return { ok: true, id: created.id, title: created.title, path: await notePath(root, created.id) }

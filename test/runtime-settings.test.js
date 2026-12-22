@@ -1353,3 +1353,50 @@ test('v2.9.12：标题带版本号且正文含多版本小节的笔记，归到�
     h.restore()
   }
 })
+
+test('v2.13.0：自动写入按正文线索归档，模型建议的新目录一轮最多建一个', async () => {
+  const entries = [
+    { title: '正文带线索的笔记', content: '正文里提到外部工具的用法。', tags: [], triggers: [] },
+    { title: '全新主题笔记', content: '没有现成目录可归。', tags: [], triggers: [], folder: '新主题' },
+    { title: '第二个新主题笔记', content: '同轮第二个新目录。', tags: [], triggers: [], folder: '另一主题' },
+  ]
+  const h = await mount({ hubSettings: { autoWriteMaxItems: 5 } }, {
+    agents: {
+      get: () => ({
+        options: { provider: 'rec-route-provider', model: 'rec-route-model' },
+        model: { current: () => ({ provider: 'rec-route-provider', model: 'rec-route-model' }) },
+      }),
+    },
+    llm: {
+      stream: async function* () {
+        yield { type: 'text-delta', index: 0, text: JSON.stringify({ memories: [], notes: entries, skills: [] }) }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  })
+  try {
+    mkdirSync(join(h.notes, '外部工具'), { recursive: true })
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = []
+    const session = { id: 'session-rt18', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(session, { type, seq: events.length + 1, time: Date.now(), data })
+    }
+    events.push({
+      type: 'assistant/message', seq: 1, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '这轮记三条：外部工具用法、两个新主题。' }] } },
+    })
+    emit('assistant/message', events[0].data)
+    emit('turn/end')
+    await new Promise((resolve) => setTimeout(resolve, 150))
+
+    assert.ok(existsSync(join(h.notes, '外部工具', '正文带线索的笔记.md')), '正文命中目录名时应归入该目录')
+    assert.ok(existsSync(join(h.notes, '新主题', '全新主题笔记.md')), '模型建议的新目录应被创建')
+    assert.ok(existsSync(join(h.notes, '新主题', '第二个新主题笔记.md')), '同轮后续命中刚建的目录应复用它，不再新建')
+    assert.ok(!existsSync(join(h.notes, '另一主题')), '不应创建第二个新目录')
+  } finally {
+    h.restore()
+  }
+})

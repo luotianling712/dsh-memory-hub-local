@@ -145,6 +145,31 @@ test('memory_write 与 note_write 实际落盘到各自目录', async () => {
   assert.ok(countMarkdown(notes) >= 1, '笔记目录应出现文件')
 })
 
+test('v2.13.0：note_write 支持 folder，目录不存在时自动创建', async () => {
+  const { notes, tools } = await mount()
+  const writeNote = tools.find((t) => t.name === 'note_write')
+  assert.ok(writeNote)
+
+  const created = await writeNote.execute({
+    mode: 'create',
+    title: 'folder-routing-note',
+    content: '归到新目录的笔记内容',
+    folder: '新主题/子层',
+  })
+  assert.equal(created.ok, true, 'note_write 应成功: ' + JSON.stringify(created))
+  assert.equal(created.id, '新主题/子层/folder-routing-note')
+  assert.ok(existsSync(join(notes, '新主题', '子层', 'folder-routing-note.md')), '两级目录应自动创建并落盘')
+  assert.equal(countMarkdown(join(notes, '新主题')), 1, '根目录不应再散落这篇笔记')
+
+  const escape = await writeNote.execute({
+    mode: 'create',
+    title: 'escape-note',
+    content: '越界',
+    folder: '../../escape',
+  })
+  assert.equal(escape.ok, false, '越界目录应被拒绝')
+})
+
 test('notes.rootDir 为空时笔记库默认取工作目录下的 notes（此处用临时目录兜底）', async () => {
   const { ctx, tools } = fakeCtx()
   const dirs = tempRoots()

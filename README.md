@@ -77,6 +77,7 @@
   - note → `note_read(id)`
   - skill → `skill(name)`（`SKILL.md`）；skill_reference → 结果里的 `path` 用 `read`（技能目录内 `.md/.txt/.mdx`，如 `references/fonts.md`）
 - **笔记 triggers**：frontmatter `triggers`（内联 `[场景词, …]` 或块列表 `- 场景词`）是自动索引。`note_write(..., triggers:[…])` 可写，`note_read`/`note_list`/`/api/dsh-note` 返回；append 与 API save 不传 triggers 时保留原值。`GET /api/dsh-note?action=index` 返回自动生成的 `{total, rows, missing}`，`missing` 是缺 triggers 的笔记。
+- **笔记归档（v2.13.0）**：`note_write` 的可选 `folder` 让新笔记直接落到笔记库内的文件夹（最多两级，如 `记忆中枢/开发日志`，目录不存在自动创建；越界与非法名被拒绝）。自动写入按标题/触发词/标签/正文匹配现有目录（评分/台账→记忆中枢，PowerShell/图片/Office→外部工具，插件/升级→DSH）；模型给出新目录建议时，确认没有合适目录才新建，且每轮最多新建一个，避免目录碎片化。
 - **记忆权限与 `memory_search` 同口径**：project 层只含当前会话 cwd 对应的项目目录（`.auto-memory-project.json`），无 cwd 不带 project 层；`enableUserScope=false` 时剔除 user 层。
 - 零注入仍成立：`knowledge_search` 只在模型/用户调用时读取；不再需要把「场景→标题」表常驻在记忆里（`note-index` 只留用法指针）。`node tools\memory-lint.mjs` 在无手维护表时把缺 triggers 的笔记判为 error。
 

@@ -331,9 +331,18 @@ export function apply(ctx, config = {}) {
 	 * 都不命中就放回根目录。只看文件系统事实，不往提示词里塞清单。
 	 */
 	const NOTE_FOLDER_HINTS = [
-		{ folder: '记忆中枢', re: /记忆中枢|自动写入|recall|auto-write|memory-hub|笔记库|记忆库/i },
-		{ folder: '外部工具', re: /dlsite|ocr|word|\bcom\b|cremator|prts|chrome|浏览器|爬虫|模板|翻译|pywinauto|trados/i },
-		{ folder: 'DSH', re: /\bdsh\b|插件|热修|机制|配置|会话|web\s?gui|启动|bundle|技能|skill/i },
+		{
+			folder: '记忆中枢',
+			re: /记忆中枢|自动写入|recall|auto-write|memory-hub|笔记库|记忆库|评分|台账|复核|索引|注入|预算|容量|淘汰|交接|工作区/i,
+		},
+		{
+			folder: '外部工具',
+			re: /dlsite|ocr|word|\bcom\b|cremator|prts|chrome|浏览器|爬虫|模板|翻译|pywinauto|trados|powershell|utf-?8|pillow|mcp|json|脚本|命令行|office|excel|图片|图像/i,
+		},
+		{
+			folder: 'DSH',
+			re: /\bdsh\b|插件|热修|机制|配置|会话|web\s?gui|启动|bundle|技能|skill|升级|代理/i,
+		},
 	]
 	/**
 	 * v2.9.12：深层目录的「内容性质」规则——标题/触发词/标签里没出现目录名时也归对。
@@ -359,6 +368,8 @@ export function apply(ctx, config = {}) {
 			String(note.title ?? ''),
 			Array.isArray(note.triggers) ? note.triggers.join(' ') : '',
 			Array.isArray(note.tags) ? note.tags.join(' ') : '',
+			// v2.13.0：正文也参与判定——标题/标签常有遗漏，正文主题词才最稳。
+			typeof note.content === 'string' ? note.content.slice(0, 4000) : '',
 		].join(' ')
 		const folders = noteFolders()
 		const available = new Set(folders.map((folder) => folder.path))
@@ -378,6 +389,20 @@ export function apply(ctx, config = {}) {
 		}
 		return ''
 	}
+	/**
+	 * v2.13.0：把模型建议的目录名清洗成合法的一级目录名（只允许中英文数字与 - _）。
+	 * 建议目录优先复用已存在的；确实没有合适目录时，一轮最多新建一个。
+	 */
+	const suggestFolderName = (value) => {
+		if (typeof value !== 'string') return ''
+		const cleaned = value.trim()
+			.replace(/[/\\:*?"<>|\0]/g, '')
+			.replace(/\s+/g, '-')
+			.replace(/[.\s]+$/g, '')
+		if (cleaned === '' || cleaned === '.' || cleaned === '..') return ''
+		if (cleaned.length < 2 || cleaned.length > 12) return ''
+		return cleaned
+	}
 	const AUTO_WRITE_PROMPT = (transcript, targets, max) => [
 		'你是记忆中枢的自动写入器。从下面这一轮对话里挑出**确实值得长期保留**的条目，按载体分流。只输出一个 JSON 对象，不要解释。',
 		'',
@@ -388,10 +413,11 @@ export function apply(ctx, config = {}) {
 		'',
 		'输出格式：',
 		'{"memories":[{"name":"kebab-case-名","description":"<=160字","type":"user|feedback|project|reference","scope":"user","body":"markdown 正文"}],',
-		' "notes":[{"title":"标题","content":"markdown 正文","tags":["标签"],"triggers":["触发场景词"]}],',
+		' "notes":[{"title":"标题","content":"markdown 正文","tags":["标签"],"triggers":["触发场景词"],"folder":"可选目录名"}],',
 		' "skills":[{"name":"技能名","description":"<=160字","content":"SKILL.md 正文"}]}',
 		'',
 		`约束：目标载体 ${targets.join('/')}；总共最多 ${max} 条；没有值得留的就给空数组；不要写一次性文件名、会话 ID、时间戳这类现场值。`,
+		'notes 的 folder 可选：内容明显属于某个主题就填 2-6 字的目录名（写入侧优先复用已存在目录，确实没有合适目录时才新建一个）；拿不准就留空。',
 		'已有同名的条目不要重复写（写入侧会跳过同名条目）。',
 		'',
 		'本轮对话正文：',
@@ -491,10 +517,19 @@ export function apply(ctx, config = {}) {
 		}
 		if (on('notes')) {
 			const root = cfg.notesDir || join(home, 'notes')
+			// v2.13.0：模型建议的目录不存在时一轮最多新建一个，避免目录碎片化。
+			let createdFolders = 0
 			for (const n of Array.isArray(data.notes) ? data.notes.slice(0, limit) : []) {
 				if (!n || typeof n.title !== 'string' || typeof n.content !== 'string') continue
 				const slug = autoSlug(n.title, 'note')
-				const folder = noteFolderFor(n)
+				let folder = noteFolderFor(n)
+				if (folder === '') {
+					const suggestion = suggestFolderName(n.folder)
+					if (suggestion !== '') {
+						if (existsSync(join(root, suggestion))) folder = suggestion
+						else if (createdFolders < 1) folder = suggestion
+					}
+				}
 				const id = folder === '' ? slug : `${folder}/${slug}`
 				if (existingNames.has(id.toLowerCase())) {
 					skipped.push(`note:${id}`)
@@ -502,7 +537,9 @@ export function apply(ctx, config = {}) {
 				}
 				try {
 					const dir = folder === '' ? root : join(root, folder)
+					const existed = folder !== '' && existsSync(dir)
 					mkdirSync(dir, { recursive: true })
+					if (!existed) createdFolders += 1
 					const tags = Array.isArray(n.tags) ? n.tags.map((x) => String(x)).join(', ') : ''
 					const triggers = Array.isArray(n.triggers) ? n.triggers.map((x) => String(x)).join(', ') : ''
 					writeFileSync(join(dir, slug + '.md'),
