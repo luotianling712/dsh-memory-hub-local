@@ -9,6 +9,33 @@ import { recordRecallReminder } from 'dsh-memory-hub-core/recall-usage'
 import { onHubRuntimeEvent, recordHubRuntimeActivity } from 'dsh-memory-hub-core/runtime'
 import { isLoopbackRequest, parseUrl, readJsonBody, writeJson } from 'dsh-memory-hub-core/http-guards'
 
+/** v2.12.0：写入侧语义避重阈值（与 tools/memory-lint.mjs 高相似报告口径一致：containment>=0.30 或 jaccard>=0.18）。 */
+const SEMANTIC_DUP_CONTAINMENT = 0.30
+const SEMANTIC_DUP_JACCARD = 0.18
+const shinglesOf = (text) => {
+	const n = text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+	const set = new Set()
+	for (let i = 0; i + 5 <= n.length; i++) set.add(n.slice(i, i + 5))
+	return set
+}
+/** v2.12.0：与 tools/memory-lint.mjs 同款的 5-gram shingle 相似度，命中返回已有条目名，否则空串。 */
+export function findSemanticDuplicate(candidateText, docs) {
+	const a = shinglesOf(candidateText)
+	if (a.size < 8) return ''
+	for (const d of docs) {
+		const b = shinglesOf(d.text)
+		if (b.size < 8) continue
+		let inter = 0
+		for (const s of a) if (b.has(s)) inter++
+		if (inter === 0) continue
+		const containment = inter / Math.min(a.size, b.size)
+		const jaccard = inter / (a.size + b.size - inter)
+		if (containment >= SEMANTIC_DUP_CONTAINMENT || jaccard >= SEMANTIC_DUP_JACCARD) return d.name
+	}
+	return ''
+}
+export const semanticDuplicateConstants = { containment: SEMANTIC_DUP_CONTAINMENT, jaccard: SEMANTIC_DUP_JACCARD }
+
 /**
  * 插件配置。默认值写在这里，用户经 profile patch 按 id 整表覆盖。
  * @typedef {object} Config
@@ -255,6 +282,26 @@ export function apply(ctx, config = {}) {
 		walk(cfg.notesDir || join(home, 'notes'), 0, '')
 		return names
 	}
+	/**
+	 * v2.12.0：读取已有 user 记忆的正文，用于写入侧语义避重。
+	 * 只做本地读取、不写文件；最多 80 条，避免大库拖慢每轮收尾。
+	 */
+	const existingMemoryDocs = () => {
+		const dir = join(cfg.memoryDir || join(dshHome(), 'memory'), '_user')
+		const docs = []
+		try {
+			for (const e of readdirSync(dir, { withFileTypes: true })) {
+				if (docs.length >= 80) break
+				if (!e.isFile() || !e.name.endsWith('.md') || e.name === 'MEMORY.md' || e.name.startsWith('auto-write-debug')) continue
+				try {
+					const raw = readFileSync(join(dir, e.name), 'utf8')
+					const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '')
+					docs.push({ name: e.name.slice(0, -3), text: body })
+				} catch {}
+			}
+		} catch {}
+		return docs
+	}
 	/** v2.9.9：笔记库现有目录（最多 30 个，跳过点目录与附件目录）。 */
 	const noteFolders = () => {
 		const root = cfg.notesDir || join(dshHome(), 'notes')
@@ -390,6 +437,8 @@ export function apply(ctx, config = {}) {
 		const noteFoldersWritten = []
 		// v2.9.8：避重改到写入侧——已有同名条目就跳过，不覆盖、也不依赖模型自己认出来。
 		const existingNames = new Set(existingEntryNames().map((n) => n.toLowerCase()))
+		// v2.12.0：写入侧语义避重——同名未命中时再查已有 user 记忆正文，命中近义条目则跳过，避免同主题反复新增。
+		const existingMemoryTexts = existingMemoryDocs()
 		// v2.9.11：记忆优先走宿主注册的 memory_write 工具——它会重建 MEMORY.md 索引并做长度/scope 校验；
 		// 直接写文件会绕过索引重建，导致注入内容与磁盘不一致（memory-lint 报「索引条数 ≠ 磁盘条数」）。
 		const memoryTool = typeof ctx.tools?.get === 'function' ? ctx.tools.get('memory_write') : undefined
@@ -403,6 +452,11 @@ export function apply(ctx, config = {}) {
 				const slug = autoSlug(m.name, 'memory')
 				if (existingNames.has(slug.toLowerCase())) {
 					skipped.push(`memory:${slug}`)
+					continue
+				}
+				const dupOf = findSemanticDuplicate(`${m.name}\n${m.description ?? ''}\n${m.body}`, existingMemoryTexts)
+				if (dupOf !== '') {
+					skipped.push(`memory-semantic-dup:${slug}≈${dupOf}`)
 					continue
 				}
 				if (useMemoryTool) {
