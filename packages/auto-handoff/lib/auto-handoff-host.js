@@ -45,6 +45,50 @@ function handoffDir(cwd) {
 }
 
 /**
+ * v2.10.0：为新交接会话生成一个可辨认的标题。
+ * 优先用 Agent 在 handoff_now 里传来的 title（从交接单总结）；
+ * 没传则从交接单正文提取「任务-目标」或一级标题；最后兜底到时间戳。
+ * 标题限定单行、去掉 Markdown 标记，控制在 40 个字符以内。
+ */
+export function deriveHandoffTitle(content, passedTitle) {
+  const normalize = (value) => {
+    if (typeof value !== 'string') return ''
+    return value
+      .split('\n')[0]
+      .replace(/^\s*#{1,6}\s*/, '')
+      .replace(/^\s*[-*+]\s*/, '')
+      .replace(/\*\*/g, '')
+      .replace(/^\s*[（(]?目标[）)]?\s*[:：]?\s*/, '')
+      .trim()
+  }
+  const fromPassed = normalize(passedTitle)
+  if (fromPassed !== '') return fromPassed.slice(0, 40)
+  const text = typeof content === 'string' ? content : ''
+  const lines = text.split('\n')
+  // 「## 任务」下的「- 目标：」行是交接单里最稳定的任务摘要来源。
+  for (let i = 0; i < lines.length; i++) {
+    if (/^##\s*任务/.test(lines[i])) {
+      for (let j = i + 1; j < lines.length && j <= i + 6; j++) {
+        if (/^##\s/.test(lines[j])) break
+        const m = lines[j].match(/^\s*[-*+]\s*目标\s*[:：]\s*(.+)$/)
+        if (m && normalize(m[1]) !== '') return normalize(m[1]).slice(0, 40)
+      }
+    }
+  }
+  for (const line of lines) {
+    const m = line.match(/^\s*[-*+]\s*目标\s*[:：]\s*(.+)$/)
+    if (m && normalize(m[1]) !== '') return normalize(m[1]).slice(0, 40)
+  }
+  for (const line of lines) {
+    if (/^#\s+/.test(line)) {
+      const heading = normalize(line)
+      if (heading !== '') return heading.slice(0, 40)
+    }
+  }
+  return '会话交接 ' + new Date().toISOString().slice(0, 16).replace('T', ' ')
+}
+
+/**
  * 解析 cwd 所属的工作区；新建会话带上 workspaceId，会话才会归入该工作区而不是「未分组」。
  * workspaceRegistry 缺失、路径未在注册表里或 realpath 抛错时返回 null，调用方照旧只传 cwd。
  */
@@ -211,7 +255,8 @@ export function apply(ctx, config = {}) {
       `[自动交接] 本会话上下文压力已到${percent === null ? '设定阈值' : percent + '%'}` +
       `（约${pressure.tokens ?? '?'} tokens）。如果本轮同时收到 [记忆自检] 提醒，请先用 memory_write / note_write 把其中确实值得长期保留的结论补记下来（不确定的跳过）；` +
       `然后立即按 ${TEMPLATE_RELATIVE} 的字段写成完整交接单，` +
-      '并调用 handoff_now 工具，把交接单全文作为 content 参数传入。' +
+      '并调用 handoff_now 工具，把交接单全文作为 content 参数传入，' +
+      '同时给出一个能区分本次任务的简短 title（不超过 40 字，作为新会话标题）。' +
       '不要询问用户，不要只回复文字；调用成功后停止，不要继续其他工作。'
     // session/event 在 Session.append 的发布阶段同步触发；必须异步提交 prompt，
     // 否则和 recall_check 的 agent.inject 一样会撞上 append 重入保护。
@@ -237,13 +282,18 @@ export function apply(ctx, config = {}) {
     name: 'handoff_now',
     description:
       '上下文将满时把当前任务交给一个自动打开的新会话：content 为按 projects/session-handoff/template.md 写好的完整交接单 Markdown。' +
-      '工具会保存交接单、创建同一工作区的新会话、向新会话注入交接单并通知界面切换。' +
+      'title 为可选的新会话标题，请用一句话概括交接单里的任务，便于在会话列表里辨认；省略时插件会从交接单目标自动提取。' +
+      '工具会保存交接单、创建同一工作区的新会话、用 title 命名、向新会话注入交接单并通知界面切换。' +
       '只在自动交接提醒后调用，或用户明确要求交接时调用。',
     parameters: {
       content: {
         type: 'string',
         required: true,
         description: '完整交接单 Markdown 文本（含目标、当前状态、已定决策、已否决、未验证假设、文件定位、下一步、旧会话指针）',
+      },
+      title: {
+        type: 'string',
+        description: '可选的新会话标题，一句话概括交接任务（不超过 40 字）；省略时从交接单目标自动提取。',
       },
     },
     output: {
@@ -297,6 +347,8 @@ export function apply(ctx, config = {}) {
       let newSessionId
       let workspace = null
       let promptError = ''
+      let renameError = ''
+      const title = deriveHandoffTitle(content, args?.title)
       try {
         // sessionController.create 拒绝同时给 workspaceId 与 cwd
         // （"session.create accepts workspaceId or cwd, not both"），必须二选一：
@@ -334,6 +386,15 @@ export function apply(ctx, config = {}) {
         } catch (error) {
           promptError = error instanceof Error ? error.message : String(error)
         }
+        // v2.10.0：显式设置新会话标题，避免 DSH 根据首条提示生成千篇一律的「读取交接单并继续执行」。
+        // rename 失败不影响交接本身（会话已建、提示已注入、界面照常切换），只记入返回值。
+        try {
+          if (typeof svc.rename === 'function') {
+            await svc.rename({ sessionId: newSessionId, title })
+          }
+        } catch (error) {
+          renameError = error instanceof Error ? error.message : String(error)
+        }
       } catch (error) {
         return `交接单已写入，但创建/启动新会话失败：${error instanceof Error ? error.message : String(error)}`
       }
@@ -350,6 +411,7 @@ export function apply(ctx, config = {}) {
       }
       return (
         `交接完成：交接单已写入 ${HANDOFF_RELATIVE}，新会话 ${newSessionId} 已创建并注入交接单${workspaceNote}，` +
+        `标题「${title}」${renameError === '' ? '已设置' : `设置失败（${renameError}）`}，` +
         '界面将在数秒内自动切换到新会话。旧会话保留为档案。'
       )
     },

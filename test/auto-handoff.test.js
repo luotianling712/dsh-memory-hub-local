@@ -22,6 +22,7 @@ async function harness({ pressure = null, tokenMeter = null, registry = null, fa
   const routes = []
   const prompts = []
   const creates = []
+  const renames = []
   const ctx = {
     tools: { register: (tool) => { tools.push(tool); return () => {} } },
     on: (event, fn) => { listeners.set(event, [...(listeners.get(event) ?? []), fn]); return () => {} },
@@ -45,6 +46,10 @@ async function harness({ pressure = null, tokenMeter = null, registry = null, fa
             creates.push(request)
             return { sessionId: 'session-new-' + creates.length }
           },
+          rename: async (request) => {
+            renames.push(request)
+            return { title: request.title, seq: 1 }
+          },
         }
       }
       if (key === 'workspaceRegistry') return registry ?? undefined
@@ -61,7 +66,7 @@ async function harness({ pressure = null, tokenMeter = null, registry = null, fa
     backup: { dir: join(dirs.root, 'vault'), userDataDir: join(dirs.root, 'userdata') },
     handoff: { enabled: true, thresholdRatio: 0.5, thresholdTokens: 0, cooldownMs: 0 },
   })
-  return { ...dirs, tools, listeners, routes, prompts, creates, ctx }
+  return { ...dirs, tools, listeners, routes, prompts, creates, renames, ctx }
 }
 
 function emitTurnEnd(h, session) {
@@ -128,6 +133,9 @@ test('handoff_now 保存交接单、创建新会话并暴露待打开状态', as
   assert.equal(h.prompts.length, 1)
   assert.equal(h.prompts[0].sessionId, 'session-new-1')
   assert.ok(h.prompts[0].content[0].text.includes('projects/session-handoff/current.md'))
+  assert.equal(h.renames.length, 1)
+  assert.equal(h.renames[0].sessionId, 'session-new-1')
+  assert.ok(typeof h.renames[0].title === 'string' && h.renames[0].title.length > 0, '应设置非空标题')
 
   const file = join(h.root, 'projects', 'session-handoff', 'current.md')
   assert.equal(existsSync(file), true)
@@ -153,6 +161,25 @@ test('handoff_now 保存交接单、创建新会话并暴露待打开状态', as
   const after = callRoute(route)
   await waitFor(() => after.body !== undefined)
   assert.equal(after.body.pending, null)
+})
+
+test('handoff_now 用传入的 title 作新会话标题，不传则从交接单提取', async () => {
+  const h = await harness()
+  const tool = h.tools.find((t) => t.name === 'handoff_now')
+  const session = { id: 'session-old-title', header: { cwd: h.root } }
+  const note =
+    '# 交接单\n\n## 任务\n- 目标：修复评分系统满分修复门的判定\n- 验收：回归通过\n'
+  const r1 = await tool.execute(
+    { content: note, title: '评分系统满分修复门判定' },
+    { agent: { session } },
+  )
+  assert.match(r1, /标题「评分系统满分修复门判定」已设置/)
+  assert.equal(h.renames[0].title, '评分系统满分修复门判定')
+
+  const h2 = await harness()
+  const tool2 = h2.tools.find((t) => t.name === 'handoff_now')
+  await tool2.execute({ content: note }, { agent: { session: { id: 'session-old-2', header: { cwd: h2.root } } } })
+  assert.equal(h2.renames[0].title, '修复评分系统满分修复门的判定', '未传 title 时从「任务-目标」行提取')
 })
 
 test('已交接的旧会话不会再次被提醒', async () => {
