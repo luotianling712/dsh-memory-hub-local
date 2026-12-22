@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-hub-core",
-  "version": "2.12.1",
+  "version": "2.12.2",
   "private": true,
   "description": "Shared runtime library for the dsh-memory-hub-local 2.x packages: hub settings schema, shared runtime registry, loopback HTTP guards, recall extraction/telemetry helpers. Not a DSH plugin row.",
   "type": "module",

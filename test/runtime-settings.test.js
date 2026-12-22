@@ -50,6 +50,12 @@ async function mount(overrides = {}, services = {}) {
   mkdirSync(join(dshHome, 'storages'), { recursive: true })
   const oldEnv = process.env.DSH_HOME
   process.env.DSH_HOME = dshHome
+  // 便捷入口：需要覆盖 hub 设置（hub-settings.json）时用它，避免把设置字段混进模块 config。
+  if (overrides.hubSettings) {
+    writeFileSync(join(memory, 'hub-settings.json'), JSON.stringify(overrides.hubSettings), 'utf8')
+    const { hubSettings: _ignored, ...rest } = overrides
+    overrides = rest
+  }
   const harness = fakeCtx(services)
   await apply(harness.ctx, {
     ...overrides,
@@ -1193,7 +1199,7 @@ test('v2.9.9：自动写入的笔记按现有文件夹归纳，匹配不到才�
     { title: '插件热修的另一条记录', content: '标题不含目录名，靠语义兜底。', tags: [], triggers: ['插件热修'] },
     { title: '泛泛的一条笔记', content: '没有归属线索。', tags: [], triggers: [] },
   ]
-  const h = await mount({}, {
+  const h = await mount({ hubSettings: { autoWriteMaxItems: 5 } }, {
     agents: {
       get: () => ({
         options: { provider: 'rec-route-provider', model: 'rec-route-model' },
@@ -1307,7 +1313,7 @@ test('v2.9.12：标题带版本号且正文含多版本小节的笔记，归到�
     triggers: ['记忆中枢 自动写入'],
   }
   const plain = { title: '普通自动写入笔记', content: '只是规则说明。', tags: ['记忆中枢'], triggers: ['自动写入'] }
-  const h = await mount({}, {
+  const h = await mount({ hubSettings: { autoWriteMaxItems: 5 } }, {
     agents: {
       get: () => ({
         options: { provider: 'rec-route-provider', model: 'rec-route-model' },
