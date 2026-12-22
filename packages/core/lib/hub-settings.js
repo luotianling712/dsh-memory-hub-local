@@ -27,8 +27,8 @@ export const HUB_SETTING_FIELDS = {
   // --- 记忆注入与控制（原记忆模块 settings.json 的字段，已并入） ---
   maxBytes: { kind: 'integer', default: 16384, min: 1024, max: 65536, step: 512, label: '每轮自动带入记忆的大小上限（字节）' },
   enableUserScope: { kind: 'boolean', default: true, label: '启用跨工作区共享的用户记忆' },
-  minImportance: { kind: 'integer', default: 4, min: 0, max: 10, step: 1, label: '自动带入记忆的最低重要度（0–10）' },
-  staleAfterDays: { kind: 'integer', default: 0, min: 0, max: 3650, step: 1, label: '记忆多少天未更新后不再自动带入（0 = 关闭）' },
+  minImportance: { kind: 'integer', default: 6, min: 0, max: 10, step: 1, label: '自动带入记忆的最低重要度（0–10）' },
+  staleAfterDays: { kind: 'integer', default: 30, min: 0, max: 3650, step: 1, label: '记忆多少天未更新后不再自动带入（0 = 关闭）' },
   // v2.1.0（P0-2）：不再在交接前/会话结束时偷偷发第二次 LLM 请求。默认关；开启后仅供用户显式要求时调用 memory_consolidate。
   autoSummarize: { kind: 'boolean', default: false, label: '允许手动整理记忆（默认关；不再自动触发，只在明确要求整理时运行）' },
   autoSummarizeMaxMemories: { kind: 'integer', default: 5, min: 1, max: 20, step: 1, label: '每次手动整理最多新增几条记忆' },
