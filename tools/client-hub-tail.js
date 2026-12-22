@@ -2142,7 +2142,16 @@
         busy = true
         try {
           await pollRecallNotices()
-          const res = await fetch('/api/memory-hub/handoff', { credentials: 'same-origin', cache: 'no-store' })
+          // v2.11.0：取当前工作区 cwd，只消费本工作区的待打开会话，避免多工作区并发交接时切错会话。
+          let cwd = ''
+          try {
+            const face = memories.memoryFace(ctx)
+            const value = face && typeof face.currentCwd === 'function' ? face.currentCwd() : ''
+            if (typeof value === 'string') cwd = value
+          } catch {}
+          let url = '/api/memory-hub/handoff'
+          if (cwd !== '') url += '?cwd=' + encodeURIComponent(cwd)
+          const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' })
           if (!res || !res.ok) return
           const data = await res.json()
           const target = data && data.pending && data.pending.sessionId
@@ -2154,7 +2163,7 @@
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             credentials: 'same-origin',
-            body: JSON.stringify({ action: 'consume', sessionId: target }),
+            body: JSON.stringify({ action: 'consume', sessionId: target, cwd }),
           }).catch(() => {})
         } catch {}
         finally { busy = false }

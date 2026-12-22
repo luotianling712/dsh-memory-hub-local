@@ -15,7 +15,7 @@ function tempRoots() {
   return { root, memory, notes }
 }
 
-async function harness({ pressure = null, tokenMeter = null, registry = null, failPrompt = false } = {}) {
+async function harness({ pressure = null, tokenMeter = null, registry = null, failPrompt = false, cwdOf = null } = {}) {
   const dirs = tempRoots()
   const tools = []
   const listeners = new Map()
@@ -33,7 +33,7 @@ async function harness({ pressure = null, tokenMeter = null, registry = null, fa
     },
     inject: (_services, cb) => { if (typeof cb === 'function') cb(ctx); return () => {} },
     get: (key) => {
-      if (key === 'workingDirectory') return { get: () => dirs.root }
+      if (key === 'workingDirectory') return { get: (session) => (cwdOf ? cwdOf(session) : dirs.root) }
       if (key === 'tokenMeter') return tokenMeter ?? { contextPressure: () => pressure ?? { pressureTokens: 0, contextWindow: 100 } }
       if (key === 'sessionController') {
         return {
@@ -84,10 +84,10 @@ async function waitFor(predicate, timeoutMs = 4000) {
   throw new Error('waitFor timed out')
 }
 
-function callRoute(route, { method = 'GET', body, headers = {} } = {}) {
+function callRoute(route, { method = 'GET', body, headers = {}, url = '/api/memory-hub/handoff' } = {}) {
   const req = {
     method,
-    url: '/api/memory-hub/handoff',
+    url,
     headers: { host: '127.0.0.1:11878', ...headers },
     socket: { remoteAddress: '127.0.0.1' },
     async *[Symbol.asyncIterator]() {
@@ -191,6 +191,49 @@ test('已交接的旧会话不会再次被提醒', async () => {
   emitTurnEnd(h, session)
   await new Promise((resolve) => setTimeout(resolve, 30))
   assert.equal(h.prompts.length, before)
+})
+
+test('v2.11.0：新工作区首次交接自动写入内置模板', async () => {
+  const h = await harness()
+  const tool = h.tools.find((t) => t.name === 'handoff_now')
+  const session = { id: 'session-old-tpl', header: { cwd: h.root } }
+  await tool.execute({ content: '# 交接单\n\n## 任务\n- 目标：测试模板' }, { agent: { session } })
+  const template = join(h.root, 'projects', 'session-handoff', 'template.md')
+  assert.equal(existsSync(template), true, '应写入内置模板')
+  const text = readFileSync(template, 'utf8')
+  assert.ok(text.includes('## 已否决方案') && text.includes('## 常驻约束引用'), '模板字段应完整')
+})
+
+test('v2.11.0：待打开会话按 cwd 隔离，一个工作区看不到另一个的 pending', async () => {
+  const dirA = mkdtempSync(join(tmpdir(), 'dsh-handoff-A-'))
+  const dirB = mkdtempSync(join(tmpdir(), 'dsh-handoff-B-'))
+  const h = await harness({ cwdOf: (s) => (s.cwdKey === 'A' ? dirA : dirB) })
+  const tool = h.tools.find((t) => t.name === 'handoff_now')
+  await tool.execute({ content: '# 交接单' }, { agent: { session: { id: 'old-A', cwdKey: 'A', header: { cwd: dirA } } } })
+  await tool.execute({ content: '# 交接单' }, { agent: { session: { id: 'old-B', cwdKey: 'B', header: { cwd: dirB } } } })
+  const route = h.routes.find((r) => r.path === '/api/memory-hub/handoff')
+
+  const forA = callRoute(route, { url: '/api/memory-hub/handoff?cwd=' + encodeURIComponent(dirA) })
+  await waitFor(() => forA.body !== undefined)
+  assert.equal(forA.body.pending.sessionId, 'session-new-1', 'A 工作区拿到自己的会话')
+  const forB = callRoute(route, { url: '/api/memory-hub/handoff?cwd=' + encodeURIComponent(dirB) })
+  await waitFor(() => forB.body !== undefined)
+  assert.equal(forB.body.pending.sessionId, 'session-new-2', 'B 工作区拿到自己的会话')
+
+  // A 消费自己的会话后，A 看不到 pending，B 仍然看得到。
+  const consumedA = callRoute(route, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:11878' },
+    body: { action: 'consume', sessionId: 'session-new-1' },
+  })
+  await waitFor(() => consumedA.body !== undefined)
+  assert.equal(consumedA.body.consumed, true)
+  const afterA = callRoute(route, { url: '/api/memory-hub/handoff?cwd=' + encodeURIComponent(dirA) })
+  await waitFor(() => afterA.body !== undefined)
+  assert.equal(afterA.body.pending, null)
+  const afterB = callRoute(route, { url: '/api/memory-hub/handoff?cwd=' + encodeURIComponent(dirB) })
+  await waitFor(() => afterB.body !== undefined)
+  assert.equal(afterB.body.pending.sessionId, 'session-new-2', 'A 消费不影响 B')
 })
 
 test('handoff 设置可通过路由读取、修改、重置并立即生效', async () => {

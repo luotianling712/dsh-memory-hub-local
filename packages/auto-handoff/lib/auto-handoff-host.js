@@ -7,13 +7,54 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { isLoopbackRequest, writeJson } from 'dsh-memory-hub-core/http-guards'
+import { isLoopbackRequest, normalizeCwdForCompare, writeJson } from 'dsh-memory-hub-core/http-guards'
 import { emitHubRuntimeEvent, recordHubRuntimeActivity } from 'dsh-memory-hub-core/runtime'
 
 const API = '/api/memory-hub/handoff'
 const PENDING_TTL_MS = 5 * 60 * 1000
 const HANDOFF_RELATIVE = 'projects/session-handoff/current.md'
 const TEMPLATE_RELATIVE = 'projects/session-handoff/template.md'
+
+/**
+ * v2.11.0：内置交接单模板。新工作区首次交接时若本地没有 template.md，就按此内容写入，
+ * 不依赖任何其它工作区是否已存在模板文件。
+ */
+const TEMPLATE_CONTENT = `# 交接单模板
+
+> 写在新会话第一条消息之前。只写「新会话不读就会做错」的内容，控制在1500token以内。
+> 已沉淀进记忆/笔记的只写一句引用，不重复抄。
+
+## 任务
+- 目标：
+- 验收标准：
+
+## 当前状态
+- 已完成：
+- 进行中 / 卡点：
+
+## 已定决策
+- 决策 → 理由
+
+## 已否决方案
+- 方案 → 否决原因（防止新会话重走）
+
+## 未验证假设
+- （标「待核实」）
+
+## 文件与定位
+- 路径或资源 → 用来干什么（关键行号附上）
+
+## 下一步第一个动作
+- 具体到一个工具调用或一句指令
+
+## 旧会话指针
+- sessionId：
+- 关键事件 seq 范围：
+- 回查提示：什么情况下才需要翻旧会话
+
+## 常驻约束引用
+- 相关记忆名 / skill 名（不展开正文）
+`
 
 async function readJsonBody(req) {
   const chunks = []
@@ -238,11 +279,19 @@ export function apply(ctx, config = {}) {
   const requestedAt = new Map()
   /** 已经完成交接的旧会话。 */
   const handedOff = new Set()
-  /** 等待客户端打开的新会话。 */
+  /**
+   * 等待客户端打开的新会话。v2.11.0：改为按工作区分别记录，避免两个工作区几乎同时交接时
+   * 前端轮询拿到对方的会话。键为规范化 cwd，值为 {sessionId, sourceSessionId, createdAt, cwd}。
+   */
+  const pendingByCwd = new Map()
+  /** 兼容旧视图：最近一条 pending，供不传 cwd 的调用方与既有测试读取。 */
   let pendingOpen = null
 
   const expirePending = () => {
     if (pendingOpen !== null && Date.now() - pendingOpen.createdAt > PENDING_TTL_MS) pendingOpen = null
+    for (const [key, value] of pendingByCwd) {
+      if (Date.now() - value.createdAt > PENDING_TTL_MS) pendingByCwd.delete(key)
+    }
   }
 
   const controller = () => ctx.get?.('sessionController')
@@ -319,6 +368,14 @@ export function apply(ctx, config = {}) {
       const current = join(dir, 'current.md')
       try {
         mkdirSync(dir, { recursive: true })
+        // v2.11.0：新工作区首次交接时补一份模板，保证每个工作区都有同一份字段参考。
+        const templatePath = join(dir, 'template.md')
+        try {
+          if (!existsSync(templatePath)) writeFileSync(templatePath, TEMPLATE_CONTENT, 'utf8')
+        } catch (templateError) {
+          // 模板写入失败不阻断交接本身。
+          console.warn('[dsh-memory-hub-local] handoff template write failed:', templateError instanceof Error ? templateError.message : String(templateError))
+        }
         if (existsSync(current)) {
           const history = join(dir, 'history')
           mkdirSync(history, { recursive: true })
@@ -365,7 +422,9 @@ export function apply(ctx, config = {}) {
         }
         // 新会话已经建出来：立刻登记（即使下面的首条提示注入失败，界面也能切过去、不会成孤儿）。
         handedOff.add(session.id)
-        pendingOpen = { sessionId: newSessionId, sourceSessionId: session.id, createdAt: Date.now() }
+        const pendingValue = { sessionId: newSessionId, sourceSessionId: session.id, createdAt: Date.now(), cwd }
+        pendingOpen = pendingValue
+        pendingByCwd.set(normalizeCwdForCompare(cwd), pendingValue)
         try {
           await svc.prompt(
             {
@@ -468,9 +527,12 @@ export function apply(ctx, config = {}) {
                 } catch {
                   url = new URL(API, 'http://127.0.0.1')
                 }
-                const body = { ok: true, pending: pendingOpen, config: publicConfig(), sources: publicSources(), overrides: publicOverrides() }
+                const cwdParam = url.searchParams.get('cwd')
+                // v2.11.0：前端带 cwd 轮询时只返回本工作区的待打开会话；不带 cwd 时退回单例视图兼容旧调用。
+                const scopedPending = cwdParam ? (pendingByCwd.get(normalizeCwdForCompare(cwdParam)) ?? null) : pendingOpen
+                const body = { ok: true, pending: scopedPending, config: publicConfig(), sources: publicSources(), overrides: publicOverrides() }
                 if (url.searchParams.get('view') === 'full') {
-                  body.handoff = readHandoffDocs(url.searchParams.get('cwd') ?? '')
+                  body.handoff = readHandoffDocs(cwdParam ?? '')
                 }
                 writeJson(res, 200, body)
                 return
@@ -483,12 +545,17 @@ export function apply(ctx, config = {}) {
                 const body = await readJsonBody(req)
                 if (body?.action === 'consume') {
                   expirePending()
-                  if (pendingOpen !== null && pendingOpen.sessionId === body.sessionId) {
-                    pendingOpen = null
-                    writeJson(res, 200, { ok: true, consumed: true, pending: null })
-                  } else {
-                    writeJson(res, 200, { ok: true, consumed: false, pending: pendingOpen })
+                  // v2.11.0：从所有工作区条目里按 sessionId 找到并消费，避免 A 工作区消费不到 B 的会话。
+                  let consumed = false
+                  for (const [key, value] of pendingByCwd) {
+                    if (value.sessionId === body.sessionId) {
+                      pendingByCwd.delete(key)
+                      consumed = true
+                      break
+                    }
                   }
+                  if (pendingOpen !== null && pendingOpen.sessionId === body.sessionId) pendingOpen = null
+                  writeJson(res, 200, { ok: true, consumed, pending: pendingOpen })
                   return
                 }
                 if (body?.action === 'config') {

@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-hub-local",
-  "version": "2.10.0",
+  "version": "2.11.0",
   "private": true,
   "description": "Unified Memory Hub for DeepSeek: persistent memory, local Markdown notes, recall self-check (also at context-compaction points), automatic session handoff, session-history search, session cleanup, AGENTS.md editing and a data vault behind one panel. Since 2.0.0 the eight host modules live in independent npm packages (dsh-memory-hub-*) sharing dsh-memory-hub-core; this package is the full-suite bundle. Integrates dsh-auto-memory (AskTheWay, MIT) and @sivancola/dsh-note (Sivan, MIT); see THIRD-PARTY-NOTICES.md.",
   "type": "module",
@@ -35,15 +35,15 @@
     "pack:all": "node tools/pack-packages.mjs"
   },
   "dependencies": {
-    "dsh-memory-hub-auto-handoff": "2.10.0",
-    "dsh-memory-hub-auto-memory": "2.10.0",
-    "dsh-memory-hub-core": "2.10.0",
-    "dsh-memory-hub-instructions": "2.10.0",
-    "dsh-memory-hub-notes": "2.10.0",
-    "dsh-memory-hub-recall-check": "2.10.0",
-    "dsh-memory-hub-session-cleanup": "2.10.0",
-    "dsh-memory-hub-session-history": "2.10.0",
-    "dsh-memory-hub-vault": "2.10.0"
+    "dsh-memory-hub-auto-handoff": "2.11.0",
+    "dsh-memory-hub-auto-memory": "2.11.0",
+    "dsh-memory-hub-core": "2.11.0",
+    "dsh-memory-hub-instructions": "2.11.0",
+    "dsh-memory-hub-notes": "2.11.0",
+    "dsh-memory-hub-recall-check": "2.11.0",
+    "dsh-memory-hub-session-cleanup": "2.11.0",
+    "dsh-memory-hub-session-history": "2.11.0",
+    "dsh-memory-hub-vault": "2.11.0"
   },
   "bundleDependencies": [
     "dsh-memory-hub-core",
