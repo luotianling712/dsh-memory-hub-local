@@ -32,11 +32,17 @@ describe('memory_write 查重提示（不阻塞）', () => {
       const update = await tool.execute({ ...base, name: 'clash-proxy', description: 'clash-proxy 技能加载失败修复', body: '更新后的正文。\n\n**Why:** 说明\n\n**How to apply:** 做法' }, exec) as { similar?: unknown[] }
       expect(update.similar).toBeUndefined()
 
-      // 换名但描述几乎相同 → 提示，且照常写入
-      const dup = await tool.execute({ ...base, name: 'clash-proxy-copy', description: 'clash-proxy 技能加载失败修复', body: '另一份记录。\n\n**Why:** 说明\n\n**How to apply:** 做法' }, exec) as { similar?: Array<{ name: string, scope: string, score: number }>, operation: string }
-      expect(dup.operation).toBe('created')
-      expect(dup.similar?.[0]).toMatchObject({ name: 'clash-proxy', scope: 'project' })
-      expect(dup.similar?.[0]?.score).toBeGreaterThanOrEqual(0.7)
+      // 换名但描述几乎相同 → v2.15.0 默认自动并入已有条目，不新建
+      const dup = await tool.execute({ ...base, name: 'clash-proxy-copy', description: 'clash-proxy 技能加载失败修复', body: '另一份记录。\n\n**Why:** 说明\n\n**How to apply:** 做法' }, exec) as { similar?: unknown[], operation: string, mergedInto?: { name: string, scope: string, score: number } }
+      expect(dup.operation).toBe('merged')
+      expect(dup.mergedInto).toMatchObject({ name: 'clash-proxy', scope: 'project' })
+      expect(dup.mergedInto?.score).toBeGreaterThanOrEqual(0.7)
+
+      // autoMerge=false → 保留旧行为：照常新建并给 similar 提示
+      const optOut = await tool.execute({ ...base, name: 'clash-proxy-copy2', description: 'clash-proxy 技能加载失败修复', body: '第三份记录。\n\n**Why:** 说明\n\n**How to apply:** 做法', autoMerge: false }, exec) as { similar?: Array<{ name: string, scope: string, score: number }>, operation: string }
+      expect(optOut.operation).toBe('created')
+      expect(optOut.similar?.[0]).toMatchObject({ name: 'clash-proxy', scope: 'project' })
+      expect(optOut.similar?.[0]?.score).toBeGreaterThanOrEqual(0.7)
 
       // 无关记忆不提示
       const unrelated = await tool.execute({ ...base, name: 'chinese-typography', description: '中文数字与单位之间不加空格', body: '排版约定。\n\n**Why:** 说明\n\n**How to apply:** 做法' }, exec) as { similar?: unknown[] }

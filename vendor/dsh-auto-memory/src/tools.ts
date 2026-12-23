@@ -29,8 +29,8 @@ import { listMemorySnapshots, memoryLimits, projectKey } from './store.ts'
 import { recordRecallWrite } from './recall-usage.js'
 import { expandLinks } from './links.ts'
 import { isEventDate } from './event-date.ts'
-import type { MemoryScope, SessionMemoryMode } from './types.ts'
-import { descriptionSimilarity, nameCoverage } from './matching.ts'
+import type { MemoryRecord, MemoryScope, SessionMemoryMode } from './types.ts'
+import { descriptionSimilarity, nameCoverage, MATCH } from './matching.ts'
 
 const recallFields = {
   event: { type: 'boolean', description: '这条记忆是一次独立记录的事件' },
@@ -163,6 +163,10 @@ export function registerMemoryTools(ctx: Context, store: MemoryStore, config: { 
         type: 'string',
         description: '可选 3-5 个逗号分隔的同义词/别名（如 "db,postgres,psycopg2"）；措辞不同时帮助召回。不确定可省略',
       },
+      autoMerge: {
+        type: 'boolean',
+        description: '默认 true：写入前自动查重，若已有条目与新内容高度重复（描述复述或名字几乎同名）直接把新内容并入该条目、不新建。确实需要保留两条独立记忆时才传 false。',
+      },
     },
     output: {
       schema: {
@@ -170,7 +174,7 @@ export function registerMemoryTools(ctx: Context, store: MemoryStore, config: { 
         additionalProperties: false,
         properties: {
           name: { type: 'string', required: true },
-          operation: { type: 'string', required: true, enum: ['created', 'updated'] },
+          operation: { type: 'string', required: true, enum: ['created', 'updated', 'merged'] },
           scope: { type: 'string', required: true, enum: ['project', 'user'] },
           pinned: { type: 'boolean', required: true },
           redacted: { type: 'integer' },
@@ -180,9 +184,13 @@ export function registerMemoryTools(ctx: Context, store: MemoryStore, config: { 
             type: 'array',
             items: { type: 'object', additionalProperties: false, properties: { name: { type: 'string' }, scope: { type: 'string' }, score: { type: 'number' } } },
           },
+          mergedInto: {
+            type: 'object', additionalProperties: false,
+            properties: { name: { type: 'string' }, scope: { type: 'string' }, score: { type: 'number' } },
+          },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: `Memory ${value.operation}: ${value.name} (${value.scope}${value.pinned ? ', pinned' : ''})${value.procedurePendingReview ? ' — procedure awaiting review in Memory Library' : ''}${(value.redacted ?? 0) > 0 ? ` — ⚠ ${String(value.redacted)} secret(s) detected and redacted; do not store credentials in memories` : ''}${value.indexLevel === 'getting-full' ? ' — note: the memory index is filling up' : ''}${value.indexLevel === 'near-cap' ? ' — note: the memory index is near its budget; consider merging related memories instead of adding new ones' : ''}${Array.isArray(value.similar) && value.similar.length > 0 ? ` — 可能重复（仅提示，不阻塞）：` + value.similar.map((item: { name: string, scope: string, score: number }) => `${item.name} (${item.scope}, ${Math.round(item.score * 100)}%)`).join('、') + '；可 memory_read 对照后合并或改名' : ''}` }],
+      render: (_args, value) => [{ type: 'text', text: `Memory ${value.operation}: ${value.name} (${value.scope}${value.pinned ? ', pinned' : ''})${value.procedurePendingReview ? ' — procedure awaiting review in Memory Library' : ''}${(value.redacted ?? 0) > 0 ? ` — ⚠ ${String(value.redacted)} secret(s) detected and redacted; do not store credentials in memories` : ''}${value.indexLevel === 'getting-full' ? ' — note: the memory index is filling up' : ''}${value.indexLevel === 'near-cap' ? ' — note: the memory index is near its budget; consider merging related memories instead of adding new ones' : ''}${value.mergedInto !== undefined ? ' — 已自动并入「' + value.mergedInto.name + '」（相似度 ' + Math.round(value.mergedInto.score * 100) + '%），未新建；如确需两条独立记忆可传 autoMerge=false' : ''}${Array.isArray(value.similar) && value.similar.length > 0 ? ` — 可能重复（仅提示，不阻塞）：` + value.similar.map((item: { name: string, scope: string, score: number }) => `${item.name} (${item.scope}, ${Math.round(item.score * 100)}%)`).join('、') + '；可 memory_read 对照后合并或改名' : ''}` }],
     },
     async execute(args, exec) {
       const policy = access(exec.agent?.session)
@@ -220,6 +228,61 @@ export function registerMemoryTools(ctx: Context, store: MemoryStore, config: { 
           : Number.isSafeInteger(days) && days >= 1 && days <= 3650
             ? Date.now() + days * 86_400_000
             : undefined
+      // v2.15.0：写入前自动查重合并——与现有条目描述复述（Jaccard ≥ 匹配阈值）或名字几乎同名时，
+      // 把新内容并入该条目（正文追加、关键词并集、标题/描述/类型保留原条目），不新建条目。
+      // 护栏：procedure / 事件记忆不合并（会破坏验证与审计语义）；合并后正文超限则退回新建。
+      let mergeTarget: MemoryRecord | undefined
+      let mergeScore = 0
+      // v2.15.1：仅「新建」走自动合并；同名更新（已有条目）直接更新目标，不再并到相近条目——
+      // 2.15.0 的 bug：更新一条记忆时被并进另一条相似记忆，目标本身反而不更新。
+      if (existing === null && args.autoMerge !== false) {
+        try {
+          const readable = policy.scopes()
+          for (const item of await store.listAll(cwd)) {
+            if (!readable.includes(item.scope) || (item.name === name && item.scope === scope)) continue
+            if (item.disabled === true || item.status === 'superseded' || item.procedure === true || item.event === true) continue
+            const score = Math.max(descriptionSimilarity(item.description, descriptionText), nameCoverage(item.name, name))
+            if (score >= MATCH.DESCRIPTION_SIMILARITY && score > mergeScore) {
+              mergeTarget = item
+              mergeScore = score
+            }
+          }
+        } catch {}
+      }
+      if (mergeTarget !== undefined) {
+        const mergedBody = `${mergeTarget.body.trim()}\n\n## 自动合并（自「${args.title ?? name}」）\n${args.body.trim()}`
+        if (mergedBody.length <= limits.bodyChars) {
+          const mergedKeywords = [...(mergeTarget.keywords ?? []), ...keywordList]
+            .filter((keyword, index, list) => list.indexOf(keyword) === index)
+            .slice(0, limits.keywordCount)
+          await store.write({
+            name: mergeTarget.name,
+            title: mergeTarget.title,
+            description: mergeTarget.description,
+            type: mergeTarget.type,
+            body: mergedBody,
+            ...(mergeTarget.pinned === true ? { pinned: true } : {}),
+            ...(mergeTarget.validUntil !== undefined ? { validUntil: mergeTarget.validUntil } : {}),
+            ...(mergedKeywords.length > 0 ? { keywords: mergedKeywords } : {}),
+          }, mergeTarget.scope, cwd)
+          try { recordRecallWrite(`${args.title ?? ''}\n${args.description ?? ''}\n${args.body ?? ''}`, 'memory') } catch {}
+          const mergeBudget = indexByteBudget(config.maxBytes)
+          const mergeIdxBytes = (policy.user && mergeTarget.scope !== 'user'
+            ? Buffer.byteLength(store.readIndexSync('user') ?? '', 'utf8')
+            : 0)
+            + Buffer.byteLength(store.readIndexSync(mergeTarget.scope, cwd) ?? '', 'utf8')
+          const mergeUsage = mergeBudget > 0 ? mergeIdxBytes / mergeBudget : 0
+          const mergeLevel = indexLevelFor(mergeUsage)
+          return {
+            name: mergeTarget.name,
+            operation: 'merged' as const,
+            scope: mergeTarget.scope,
+            pinned: mergeTarget.pinned === true,
+            mergedInto: { name: mergeTarget.name, scope: mergeTarget.scope, score: Math.round(mergeScore * 100) / 100 },
+            ...(mergeLevel !== undefined ? { indexLevel: mergeLevel } : {}),
+          }
+        }
+      }
       const saved = await store.write({
         name,
         title: titleText.length > 0 ? titleText : undefined,

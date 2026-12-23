@@ -3,6 +3,23 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.15.1 — 2026-12-23
+
+**修复（v2.15.0 自动合并的边界 bug：更新同名记忆时被并入另一条相似记忆，目标本身反而不更新）**：
+
+- 触发场景（真机发现）：更新 `memory-hub-auto-writer-current-state` 时，被自动并入 `memory-hub-auto-write-workflow`（相似度 80%），目标条目未更新、workflow 被追加混排正文。
+- 修法（`vendor/dsh-auto-memory/src/tools.ts`）：合并检测只在 `existing === null`（本次是新建）时执行；同名更新直接更新目标，不再做合并扫描。
+- 测试：工程 v2.15.0 用例追加「同名更新应返回 updated、不并入其它相似条目」断言；151/151、vendor 299/299、补丁锚点全过。
+
+## 2.15.0 — 2026-12-23
+
+**一般更新（memory_write 写入前自动查重合并：重复内容不再新建条目）**：
+
+- 背景：用户要求在每次记忆写入时自动查重合并、避免冗余。旧行为只在写入后给「可能重复」提示（`similar`，阈值 0.45），不会阻止新建，冗余仍会堆积。
+- 修法（`vendor/dsh-auto-memory/src/tools.ts` 的 `memory_write`）：写入前扫描可读层，若与某条现有记忆的 `descriptionSimilarity`（CJK bigram Jaccard）或 `nameCoverage` 达到匹配阈值（`MATCH.DESCRIPTION_SIMILARITY` = 0.7，与既有「复述」口径一致），则把新内容**并入该条目**：正文追加 `## 自动合并（自「标题」）` 段、关键词取并集、标题/描述/类型/置顶/保质期保留原条目，不新建文件、不新增索引行。
+- 护栏：`procedure` 与事件记忆不合并（会破坏验证/审计语义）；合并后正文超过 `bodyChars` 上限则退回普通新建；工具参数 `autoMerge: false` 可保留两条独立记忆；合并回执 `operation: "merged"` + `mergedInto{name,scope,score}` 明确告知未新建。
+- 测试：工程 +1（重复描述写入只留一个文件、两份正文都在；`autoMerge:false` 正常新建）；vendor `tests/write-similar.spec.ts` 按新行为更新（默认合并断言 + opt-out 仍走旧提示）。自有 151/151、vendor 299/299、补丁锚点全过。
+
 ## 2.14.0 — 2026-12-23
 
 **一般更新（记忆索引短指针化：每轮注入量与记忆条数解耦）**：

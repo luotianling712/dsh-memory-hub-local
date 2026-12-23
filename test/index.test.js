@@ -191,6 +191,7 @@ test('v2.14.0：索引对非置顶条目只写短指针，置顶保留完整摘�
     body: '置顶条目的正文。',
     pinned: true,
     scope: 'user',
+    autoMerge: false,
   }, exec)
   const index = readFileSync(join(memory, '_user', 'MEMORY.md'), 'utf8')
   assert.ok(index.includes('index-pinned-full-note.md'), '置顶条目应在索引里')
@@ -198,6 +199,32 @@ test('v2.14.0：索引对非置顶条目只写短指针，置顶保留完整摘�
   assert.ok(index.includes('短指针、索引瘦身'), '非置顶条目压成关键词短指针')
   const shortLine = index.split('\n').find((line) => line.includes('index-short-pointer-note.md'))
   assert.ok(shortLine !== undefined && !shortLine.includes(longDesc), '非置顶条目不应写入完整摘要')
+})
+
+test('v2.15.0：写入前自动查重合并，重复内容不新建条目', async () => {
+  const { memory, tools } = await mount()
+  const write = tools.find((t) => t.name === 'memory_write')
+  assert.ok(write)
+  const exec = { agent: { session: { id: 'merge-probe-session', header: { cwd: memory } } } }
+  const description = '记忆写入时自动查重合并，避免同类内容重复堆积并保持索引精简'
+  const first = await write.execute({ name: 'merge-probe-one', description, type: 'feedback', body: '第一条正文。', scope: 'user' }, exec)
+  assert.equal(first.operation, 'created')
+  const second = await write.execute({ name: 'merge-probe-two', description, type: 'feedback', body: '第二条正文。', scope: 'user' }, exec)
+  assert.equal(second.operation, 'merged', '高度重复的内容应自动并入已有条目')
+  assert.equal(second.name, 'merge-probe-one')
+  const files = readdirSync(join(memory, '_user')).filter((file) => file.endsWith('.md') && file !== 'MEMORY.md')
+  assert.equal(files.length, 1, '重复内容不应新建第二个文件')
+  const merged = readFileSync(join(memory, '_user', 'merge-probe-one.md'), 'utf8')
+  assert.ok(merged.includes('第一条正文。') && merged.includes('第二条正文。'), '两份正文都应保留')
+
+  const third = await write.execute({ name: 'merge-probe-three', description, type: 'feedback', body: '第三条正文。', scope: 'user', autoMerge: false }, exec)
+  assert.equal(third.operation, 'created')
+  assert.ok(existsSync(join(memory, '_user', 'merge-probe-three.md')), 'autoMerge=false 时应正常新建')
+
+  // v2.15.1：同名更新不能被并到其它相似条目（2.15.0 的 bug：更新 A 时被并入相似的 B，A 反而不更新）
+  const updated = await write.execute({ name: 'merge-probe-one', description, type: 'feedback', body: '同名更新正文。', scope: 'user' }, exec)
+  assert.equal(updated.operation, 'updated', '同名更新应直接更新目标，不做自动合并')
+  assert.equal(updated.name, 'merge-probe-one')
 })
 
 test('notes.rootDir 为空时笔记库默认取工作目录下的 notes（此处用临时目录兜底）', async () => {
