@@ -216,6 +216,48 @@ test('v2.16.0：自动写入命中近义记忆时并入目标而不是跳过', a
   }
 })
 
+test('v2.17.0：关闭 autoWriteDebugEnabled 后不再写调试日志', async () => {
+  const h = await mount({ hubSettings: { autoWriteEnabled: true, autoWriteDebugEnabled: false } }, {
+    agents: {
+      get: () => ({
+        options: { provider: 'rec-dbg-provider', model: 'rec-dbg-model' },
+        model: { current: () => ({ provider: 'rec-dbg-provider', model: 'rec-dbg-model' }) },
+      }),
+    },
+    llm: {
+      stream: async function* () {
+        yield {
+          type: 'text-delta', index: 0,
+          text: JSON.stringify({
+            memories: [{ name: 'debug-off-memory', description: '关闭调试日志验证', type: 'reference', body: '不应写调试日志。' }],
+            notes: [], skills: [],
+          }),
+        }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  })
+  try {
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = [{
+      type: 'assistant/message', seq: 1, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '记录一条用于验证调试日志开关。' }] } },
+    }]
+    const session = { id: 'session-rt21', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(session, { type, seq: events.length + 1, time: Date.now(), data })
+    }
+    emit('assistant/message', events[0].data)
+    emit('turn/end')
+    await waitFor(() => existsSync(join(h.memory, '_user', 'debug-off-memory.md')), 3000)
+    assert.ok(!existsSync(join(h.memory, '_user', 'auto-write-debug.log')), '关闭 autoWriteDebugEnabled 后不应写调试日志')
+  } finally {
+    h.restore()
+  }
+})
+
 test('v2.1.0：旧 profile 显式运行时可调项一次性迁为 hub-settings 覆盖；恢复默认回内置默认', async () => {
   const h = await mount({
     enableUserScope: false,

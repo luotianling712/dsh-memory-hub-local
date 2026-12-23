@@ -16,6 +16,7 @@
 **v2.14.0（索引短指针化）**：索引行改为「置顶条目完整摘要 + 非置顶条目只留标题（有 `keywords` 时显示关键词）」；单条索引成本约 200 B → 约 100 B，本机 74 条从 16011 B 降到 7472 B，同一 `maxBytes` 下不再截断，每轮注入量与记忆条数解耦；完整描述与正文仍由 `memory_list` / `memory_read` 提供。详细见 `CHANGELOG.md`。
 **v2.15.0（写入前自动查重合并）**：`memory_write` 在写入前扫描可读层，若与新内容描述复述（Jaccard ≥0.7）或名字几乎同名，直接把新内容并入该条目（正文追加、关键词并集、标题/描述/类型保留原条目），不新建文件、不新增索引行；`operation: "merged"` + `mergedInto` 回执说明落点。procedure/事件记忆不合并；合并后正文超限退回新建；`autoMerge: false` 可保留两条独立记忆。详细见 `CHANGELOG.md`。
 **v2.16.0（自动写入侧也改为并入）**：自动写入器命中近义记忆时不再跳过，而是读目标条目、把新正文以 `## 自动合并（自「标题」）` 追加后经 `memory_write` 同名更新（重建索引）；超 2000 字或目标不可读时退回跳过；`auto-write-debug.log` 的 `written` 记录新增 `merged`。详细见 `CHANGELOG.md`。
+**v2.17.0（调试日志设置开关）**：新增 `autoWriteDebugEnabled`（默认 true），关闭后 `auto-write-debug.log` 不再写入；排障设施不再是无界裸文件。详细见 `CHANGELOG.md`。
 
 ## 统一界面
 

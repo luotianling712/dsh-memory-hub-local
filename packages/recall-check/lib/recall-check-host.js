@@ -225,6 +225,8 @@ export function apply(ctx, config = {}) {
 	const autoWriteDebugFile = () => join(cfg.memoryDir || join(dshHome(), 'memory'), '_user', 'auto-write-debug.log')
 	const autoWriteDebug = (stage, detail = {}) => {
 		try {
+			// v2.17.0：调试日志加设置开关（默认开）；关闭后连日志文件都不再写，避免长期裸文件增长。
+			if (!settingFlag('autoWriteDebugEnabled', true)) return
 			const file = autoWriteDebugFile()
 			mkdirSync(dirname(file), { recursive: true })
 			try {
