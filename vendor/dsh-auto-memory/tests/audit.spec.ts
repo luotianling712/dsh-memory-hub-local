@@ -202,7 +202,7 @@ describe('renderMemoryIndexDetail(注入/截断名单)', () => {
     // 极小预算强制截断;1024 是预算下限(见 prompt.ts Math.max),用下限触发
     const tight = { ...config, maxBytes: 1024 } as Config
     for (let i = 0; i < 30; i++) {
-      await store.write({ name: `mem-${String(i).padStart(2, '0')}`, description: `${'长描述'.repeat(12)}-${i}`, type: 'user', body: 'b' }, 'user')
+      await store.write({ name: `mem-${String(i).padStart(2, '0')}`, title: `长标题${i}${'长'.repeat(24)}`, description: `${'长描述'.repeat(12)}-${i}`, type: 'user', body: 'b' }, 'user')
     }
     const detail = renderMemoryIndexDetail(store, tight, '/w')
     expect(detail.text).toContain('index truncated')

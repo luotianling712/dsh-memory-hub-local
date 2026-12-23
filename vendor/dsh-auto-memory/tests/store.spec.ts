@@ -69,7 +69,9 @@ it('旧混合计数保留历史口径，显式读取单独计数并恢复超龄�
   expect(agingStore.readIndexSync('project', CWD)).toBeNull()
   await agingStore.touch('historical', 'project', CWD)
   expect((await agingStore.read('historical', 'project', CWD))).toMatchObject({ reads: 1, legacyReads: 10, legacyLastReadMs: now })
-  expect(agingStore.readIndexSync('project', CWD)).toContain('old memory')
+    // v2.14.0：索引只写「标题 + 短指针」，描述不再进索引（细节靠 memory_read/list）。
+    expect(agingStore.readIndexSync('project', CWD)).toContain('historical')
+    expect(agingStore.readIndexSync('project', CWD)).not.toContain('old memory')
 })
 
 it('旧碰撞路径现在各自读取、写入和生成索引，并保留用户级共享', async () => {
@@ -81,9 +83,12 @@ it('旧碰撞路径现在各自读取、写入和生成索引，并保留用户�
   await store.write({ name: 'shared', description: 'user rule', type: 'user', body: 'shared preference' }, 'user')
   expect((await store.read('rule', 'project', flat))?.body).toBe('different flat body')
   expect((await store.read('rule', 'project', nested))?.body).toBe('different nested body')
-  expect(store.readIndexSync('project', flat)).toContain('flat project only')
+  expect(store.readIndexSync('project', flat)).toContain('rule')
+  expect(store.readIndexSync('project', flat)).not.toContain('flat project only')
   expect(store.readIndexSync('project', flat)).not.toContain('nested project only')
-  expect(store.readIndexSync('project', nested)).toContain('nested project only')
+  // v2.14.0：两条路径的索引行都只写标题，描述差异由 memory_read/list 区分（84/85 已断言正文不同）。
+  expect(store.readIndexSync('project', nested)).toContain('rule')
+  expect(store.readIndexSync('project', nested)).not.toContain('nested project only')
   expect((await store.findIn('shared', ['project', 'user'], flat))?.scope).toBe('user')
   expect((await store.findIn('shared', ['project', 'user'], nested))?.scope).toBe('user')
 })
@@ -154,15 +159,15 @@ describe('MemoryStore CRUD 与索引', () => {
     const index = await fsp.readFile(join(root, projectKey(CWD), INDEX_FILENAME), 'utf8')
     const lines = index.split('\n').filter(l => l.startsWith('- '))
     expect(lines).toEqual([
-      '- [a-first](a-first.md) — 第一条',
-      '- [b-second](b-second.md) — 第二条',
+      '- [a-first](a-first.md)',
+      '- [b-second](b-second.md)',
     ])
   })
 
   it('title 出现在索引行链接文本', async () => {
     await store.write({ name: 'a', title: '用户偏好中文交流', description: 'd', type: 'user', body: 'x' }, 'project', CWD)
     const index = await fsp.readFile(join(root, projectKey(CWD), INDEX_FILENAME), 'utf8')
-    expect(index).toContain('- [用户偏好中文交流](a.md) — d')
+    expect(index).toContain('- [用户偏好中文交流](a.md)')
   })
 
   it('同名 write 覆盖而非新建(update 语义)', async () => {
@@ -505,7 +510,7 @@ describe('renderIndexBody(基础形态)', () => {
     const text = renderIndexBody([
       { name: 'a', description: 'A', type: 'user', body: '', scope: 'user' },
     ])
-    expect(text).toBe('- [a](a.md) — A\n')
+    expect(text).toBe('- [a](a.md)\n')
     expect(text).not.toContain('#')
   })
 })

@@ -757,6 +757,9 @@ function mergeLifecycleMeta(existing, now) {
 /**
 * 渲染索引正文(一行一条)。排序:pinned 优先 → 三因子分(importance×recency,
 * 天粒度衰减保证当日稳定,不破坏 KV 前缀缓存)→ name 字典序稳定 tiebreak。
+* v2.14.0:索引是指针,不是摘要全集——置顶条目保留完整摘要,其余只留标题 + 关键词
+* (无关键词则截 24 字)。单条索引成本从约 200 B 降到约 115 B,maxBytes 预算能
+* 重新装下全部条目;仍超预算时按上面的重要度序截断。
 */
 function renderIndexBody(records) {
 	const now = Date.now();
@@ -768,8 +771,26 @@ function renderIndexBody(records) {
 		const sb = memoryScore(b, now);
 		if (sa !== sb) return sb - sa;
 		return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
-	}).map((r) => `- [${r.title ?? r.name}](${r.name}.md)${r.pinned === true ? " 📌" : ""} — ${r.description}`);
+	}).map((r) => {
+		const pinned = r.pinned === true;
+		const digest = pinned ? r.description : shortDigest(r);
+		return `- [${r.title ?? r.name}](${r.name}.md)${pinned ? " 📌" : ""}${digest === "" ? "" : ` — ${digest}`}`;
+	});
 	return lines.length > 0 ? `${lines.join("\n")}\n` : "";
+}
+/**
+* v2.14.0:非置顶条目的索引行只留标题 + 短指针——有关键词就取前 3 个(总长 ≤40),
+* 没有关键词则只留标题,不再带摘要;描述与正文一律靠 memory_read / memory_list /
+* knowledge_search 按需取。目的:每轮注入量与记忆条数解耦,索引只回答
+* 「有哪些记忆」而不复述「每条讲什么」。
+*/
+function shortDigest(record) {
+	const keywords = Array.isArray(record.keywords) ? record.keywords.filter((k) => typeof k === "string" && k.length > 0) : [];
+	if (keywords.length > 0) {
+		const joined = keywords.slice(0, 3).join("、");
+		if (joined.length <= 40) return joined;
+	}
+	return "";
 }
 /** Candidate records remain discoverable with their unverified status. */
 function isCurrentMemory(record, now) {

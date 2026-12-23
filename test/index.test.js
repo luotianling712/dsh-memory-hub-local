@@ -170,6 +170,36 @@ test('v2.13.0：note_write 支持 folder，目录不存在时自动创建', asyn
   assert.equal(escape.ok, false, '越界目录应被拒绝')
 })
 
+test('v2.14.0：索引对非置顶条目只写短指针，置顶保留完整摘要', async () => {
+  const { memory, tools } = await mount()
+  const write = tools.find((t) => t.name === 'memory_write')
+  assert.ok(write)
+  const exec = { agent: { session: { id: 'index-probe-session', header: { cwd: memory } } } }
+  const longDesc = '这是一段刻意写得很长的记忆描述，用来验证非置顶条目在索引里会被压成短指针，而置顶条目仍然保留完整摘要供每轮注入使用。'
+  await write.execute({
+    name: 'index-short-pointer-note',
+    description: longDesc,
+    type: 'reference',
+    body: '正文仍在文件里。',
+    keywords: '短指针,索引瘦身',
+    scope: 'user',
+  }, exec)
+  await write.execute({
+    name: 'index-pinned-full-note',
+    description: longDesc,
+    type: 'reference',
+    body: '置顶条目的正文。',
+    pinned: true,
+    scope: 'user',
+  }, exec)
+  const index = readFileSync(join(memory, '_user', 'MEMORY.md'), 'utf8')
+  assert.ok(index.includes('index-pinned-full-note.md'), '置顶条目应在索引里')
+  assert.ok(index.includes(longDesc), '置顶条目保留完整摘要')
+  assert.ok(index.includes('短指针、索引瘦身'), '非置顶条目压成关键词短指针')
+  const shortLine = index.split('\n').find((line) => line.includes('index-short-pointer-note.md'))
+  assert.ok(shortLine !== undefined && !shortLine.includes(longDesc), '非置顶条目不应写入完整摘要')
+})
+
 test('notes.rootDir 为空时笔记库默认取工作目录下的 notes（此处用临时目录兜底）', async () => {
   const { ctx, tools } = fakeCtx()
   const dirs = tempRoots()

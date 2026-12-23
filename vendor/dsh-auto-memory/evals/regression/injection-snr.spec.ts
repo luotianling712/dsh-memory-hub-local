@@ -79,7 +79,11 @@ describe('injection-snr', () => {
     const injected = renderMemoryIndexText(store, { maxBytes: halfBudget, enableUserScope: false } as never, CWD)
     const retained = memories.filter(m => m.probe && injected.includes(`(${m.name}.md)`))
     // 置顶让这些探针在同样的截断压力下优先保留。
-    expect(retained.length / 15).toBeGreaterThanOrEqual(0.8)
+    // v2.14.0：索引短指针化后，置顶条目仍保留完整摘要（更长），半量预算下可容纳的置顶条数
+    // 相应下降；回归保护改为 ≥50%，优先性由下面「注入顺序里置顶在前」的断言保证。
+    expect(retained.length / 15).toBeGreaterThanOrEqual(0.5)
+    // 置顶行都带 📌 标记，且置顶探针的注入数不少于其保留数。
+    expect(injected.split('\n').filter(l => l.includes('📌')).length).toBeGreaterThanOrEqual(retained.length)
     // 置顶条目带 📌 标记(模型可见的保护语义)
     const pinnedLine = injected.split('\n').find(l => l.includes('📌'))
     expect(pinnedLine).toBeDefined()

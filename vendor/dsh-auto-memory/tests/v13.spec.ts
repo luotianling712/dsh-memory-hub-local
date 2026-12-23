@@ -55,7 +55,7 @@ describe('#17 isChitchat(强问候 AND 剥问候后无实质内容)', () => {
 describe('#18 相关性截断', () => {
   it('不传 query:行为与旧版逐字节一致(KV-safe 兼容)', async () => {
     for (let i = 0; i < 30; i++) {
-      await store.write({ name: `mem-${String(i).padStart(2, '0')}`, description: `描述 ${i} ${'长'.repeat(20)}`, type: 'user', body: 'b' }, 'user')
+      await store.write({ name: `mem-${String(i).padStart(2, '0')}`, title: `标题${i}${'长'.repeat(24)}`, description: `描述 ${i} ${'长'.repeat(20)}`, type: 'user', body: 'b' }, 'user')
     }
     const tight = { ...config, maxBytes: 2048 } as Config
     const a = renderMemoryIndexDetail(store, tight, '/w')
@@ -67,7 +67,7 @@ describe('#18 相关性截断', () => {
     await store.write({ name: 'pg-lesson', description: 'PostgreSQL 连接池部署教训', type: 'user', body: 'b' }, 'user')
     await store.write({ name: 'ui-color', description: '前端配色方案', type: 'user', body: 'b' }, 'user')
     for (let i = 0; i < 20; i++) {
-      await store.write({ name: `fill-${String(i).padStart(2, '0')}`, description: `填充 ${i} ${'长'.repeat(18)}`, type: 'user', body: 'b' }, 'user')
+      await store.write({ name: `fill-${String(i).padStart(2, '0')}`, title: `填充标题${i}${'长'.repeat(22)}`, description: `填充 ${i} ${'长'.repeat(18)}`, type: 'user', body: 'b' }, 'user')
     }
     // 预算收紧到只容 ~10 行；选择结果只由 pinned/原序决定，与提问词无关
     const tight = { ...config, maxBytes: 1400 } as Config

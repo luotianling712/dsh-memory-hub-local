@@ -125,6 +125,7 @@
 ## v2.4.0 注入确定性与热升级自检
 
 - **注入**：`vendor/dsh-auto-memory/src/prompt.ts` 超预算分支删掉 query 相关性重排（原 `descriptionCoverage` 打分 + keywords 映射），改为确定性顺序：header/小节行 + pinned 行（`📌`）score=2 先装填，其余 score=0 保持原始索引行序；project/user 两层 60% 保底配额与回流逻辑保留，末尾 `…(index truncated at N bytes — call memory_list to see all)` 保留。构建：`vendor/dsh-auto-memory` 下 `npm run build`（tsdown），将生成的 `lib/index.js` 中 `./hub-settings.js`→`dsh-memory-hub-core/hub-settings`、`./recall-usage.js`→`dsh-memory-hub-core/recall-usage` 后写入 `packages/auto-memory/lib/auto-memory-host.js`。`tests/v13.spec.ts`、`evals/regression/index-budget.spec.ts` 的旧 query 保留断言改为「query 不改变注入文本/存活集合」；`descriptionCoverage` 函数本体仍在 matching.ts（其它测试覆盖），不再用于注入裁剪。
+- **索引短指针化（v2.14.0）**：`vendor/dsh-auto-memory/src/store.ts` 的 `renderIndexBody()` 对非置顶条目只写短指针（`shortDigest()`：有 keywords 取前 3 个、总长 ≤40，否则返回空串——行尾只留标题、不带摘要）；置顶条目仍写完整 `description`。排序不变（pinned 优先 → `memoryScore` 重要度×新近度 → name）。`MEMORY.md` 字节随之下降（本机 16011 B → 7472 B），`indexByteBudget(maxBytes)` 与 `memory_write` 的 `indexLevel`、面板用量、工作区 `tools\memory-lint.mjs` 的字节口径一致。完整描述仍由 `memory_list` / `memory_read` 返回。改源后必须跑 `node tools/build-client.mjs` 重建 host（直接改 `packages/auto-memory/lib` 产物会被覆盖）。
 - **status**：`index.js` 在 `/api/memory-hub/status` 返回 `installedVersion`（实时 `readOwnVersion(import.meta.url)`）、`restartRequired`（与运行中 `pluginVersion` 不等）和 `reloadHint`；解决「磁盘已新版但进程仍旧版」的不可见问题。
 - **测试**：自有 122/122；vendor 298/298；`check-vendor-patches` 全过。版本 2.3.0→2.4.0（root + 9 子包，依赖同步）；tag `v2.4.0`；10 个 `*-2.4.0.tgz`。
 
