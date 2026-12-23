@@ -16,7 +16,7 @@ function fakeCtx(services = {}) {
   const listeners = new Map()
   const routes = []
   const ctx = {
-    tools: { register: (tool) => { tools.push(tool); return () => {} } },
+    tools: { register: (tool) => { tools.push(tool); return () => {} }, get: (name) => tools.find((tool) => tool.name === name) },
     on: (event, fn) => {
       listeners.set(event, [...(listeners.get(event) ?? []), fn])
       return () => {}
@@ -153,6 +153,64 @@ test('v0.3.24：新增 5 项运行时设置——默认值/范围/类型校验/�
     for (const [key, value] of Object.entries(NEW_FIELDS)) assert.equal(reset.body.values[key], value, key)
     const disk2 = JSON.parse(readFileSync(join(h.memory, 'hub-settings.json'), 'utf8'))
     assert.equal(Object.keys(disk2).length, 0)
+  } finally {
+    h.restore()
+  }
+})
+
+test('v2.16.0：自动写入命中近义记忆时并入目标而不是跳过', async () => {
+  let h
+  const agentStub = {
+    options: { provider: 'rec-merge-provider', model: 'rec-merge-model' },
+    model: { current: () => ({ provider: 'rec-merge-provider', model: 'rec-merge-model' }) },
+    session: { id: 'session-rt20', header: { get cwd() { return join(h.root, 'proj') } } },
+  }
+  h = await mount({ hubSettings: { autoWriteEnabled: true, autoWriteMaxItems: 3 } }, {
+    agents: {
+      get: () => agentStub,
+    },
+    llm: {
+      stream: async function* () {
+        yield {
+          type: 'text-delta', index: 0,
+          text: JSON.stringify({
+            memories: [{
+              name: 'merge-auto-target', description: '同主题记忆', type: 'reference',
+              body: '同一段正文，用来触发语义重复检测的自动写入测试。',
+            }],
+            notes: [], skills: [],
+          }),
+        }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  })
+  try {
+    const write = h.tools.find((tool) => tool.name === 'memory_write')
+    assert.ok(write, 'memory_write 应已注册')
+    const exec = { agent: { session: { id: 'auto-merge-session', header: { cwd: h.memory } } } }
+    await write.execute({
+      name: 'merge-baseline', description: '同主题记忆', type: 'reference',
+      body: '同一段正文，用来触发语义重复检测的自动写入测试。', scope: 'user',
+    }, exec)
+    const cwd = join(h.root, 'proj')
+    mkdirSync(cwd, { recursive: true })
+    const events = [{
+      type: 'assistant/message', seq: 1, time: Date.now(),
+      data: { message: { content: [{ type: 'text', text: '这轮记一条与已有条目近似的记忆。' }] } },
+    }]
+    const session = { id: 'session-rt20', header: { cwd }, snapshotEvents: () => events }
+    const listeners = h.listeners.get('session/event') ?? []
+    const emit = (type, data = {}) => {
+      for (const listener of listeners) listener(session, { type, seq: events.length + 1, time: Date.now(), data })
+    }
+    emit('assistant/message', events[0].data)
+    emit('turn/end')
+    const targetFile = join(h.memory, '_user', 'merge-baseline.md')
+    await waitFor(() => existsSync(targetFile) && readFileSync(targetFile, 'utf8').includes('## 自动合并'), 3000)
+    const target = readFileSync(targetFile, 'utf8')
+    assert.ok(target.includes('## 自动合并（自「merge-auto-target」）'), '近义记忆应并入已有条目')
+    assert.ok(!existsSync(join(h.memory, '_user', 'merge-auto-target.md')), '不应新增近似条目')
   } finally {
     h.restore()
   }
@@ -1245,12 +1303,15 @@ test('v2.9.9：自动写入的笔记按现有文件夹归纳，匹配不到才�
 
 test('v2.9.11：宿主持有 memory_write 工具时，记忆走工具写入（以便重建索引）', async () => {
   const toolCalls = []
-  const h = await mount({}, {
+  let h
+  const agentStub = {
+    options: { provider: 'rec-route-provider', model: 'rec-route-model' },
+    model: { current: () => ({ provider: 'rec-route-provider', model: 'rec-route-model' }) },
+    session: { id: 'session-rt14', header: { get cwd() { return join(h.root, 'proj') } } },
+  }
+  h = await mount({}, {
     agents: {
-      get: () => ({
-        options: { provider: 'rec-route-provider', model: 'rec-route-model' },
-        model: { current: () => ({ provider: 'rec-route-provider', model: 'rec-route-model' }) },
-      }),
+      get: () => agentStub,
     },
     llm: {
       stream: async function* () {

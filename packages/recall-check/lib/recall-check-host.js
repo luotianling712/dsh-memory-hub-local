@@ -460,6 +460,7 @@ export function apply(ctx, config = {}) {
 		const on = (k) => targets.includes(k)
 		const errors = []
 		const skipped = []
+		const merged = []
 		const noteFoldersWritten = []
 		// v2.9.8：避重改到写入侧——已有同名条目就跳过，不覆盖、也不依赖模型自己认出来。
 		const existingNames = new Set(existingEntryNames().map((n) => n.toLowerCase()))
@@ -469,7 +470,7 @@ export function apply(ctx, config = {}) {
 		// 直接写文件会绕过索引重建，导致注入内容与磁盘不一致（memory-lint 报「索引条数 ≠ 磁盘条数」）。
 		const memoryTool = typeof ctx.tools?.get === 'function' ? ctx.tools.get('memory_write') : undefined
 		const memoryViaTool = []
-		const useMemoryTool = memoryTool !== undefined && typeof memoryTool.execute === 'function' && agent !== undefined
+		const useMemoryTool = memoryTool !== undefined && typeof memoryTool.execute === 'function' && agent !== undefined && agent.session !== undefined
 		let written = 0
 		if (on('memory')) {
 			const dir = join(cfg.memoryDir || join(home, 'memory'), '_user')
@@ -482,6 +483,37 @@ export function apply(ctx, config = {}) {
 				}
 				const dupOf = findSemanticDuplicate(`${m.name}\n${m.description ?? ''}\n${m.body}`, existingMemoryTexts)
 				if (dupOf !== '') {
+					// v2.16.0：命中近义条目时改为「并入」而非「跳过」——与 memory_write 的写入前合并同策略，
+					// 避免自动写入侧把重复内容丢掉、或在阈值边缘新增近似条目。
+					if (useMemoryTool) {
+						try {
+							const targetFile = join(dir, dupOf + '.md')
+							const targetRaw = readFileSync(targetFile, 'utf8')
+							const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(targetRaw)?.[1] ?? ''
+							const rawDescription = (/^description:\s*(.*)$/m.exec(fm)?.[1] ?? '').trim()
+							const rawType = (/^type:\s*(.*)$/m.exec(fm)?.[1] ?? '').trim()
+							const type = ['user', 'feedback', 'project', 'reference'].includes(rawType) ? rawType : 'reference'
+							const targetBody = targetRaw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trimEnd()
+							const mergedBody = `${targetBody}\n\n## 自动合并（自「${m.name}」）\n${m.body.trim()}`
+							if (mergedBody.length <= 2000) {
+								await memoryTool.execute({
+									name: dupOf,
+									description: rawDescription !== '' ? rawDescription : String(m.description ?? '').replace(/\n/g, ' ').slice(0, 160),
+									type,
+									body: mergedBody,
+									scope: 'user',
+								}, { agent })
+								merged.push(`${slug}≈${dupOf}`)
+								written++
+								continue
+							}
+							skipped.push(`memory-semantic-dup-oversize:${slug}≈${dupOf}`)
+							continue
+						} catch (error) {
+							skipped.push(`memory-semantic-dup-merge-failed:${slug}≈${dupOf}:${error instanceof Error ? error.message : String(error)}`)
+							continue
+						}
+					}
 					skipped.push(`memory-semantic-dup:${slug}≈${dupOf}`)
 					continue
 				}
@@ -496,6 +528,7 @@ export function apply(ctx, config = {}) {
 						}, { agent })
 						existingNames.add(slug.toLowerCase())
 						memoryViaTool.push(slug)
+						existingMemoryTexts.push({ name: slug, text: m.body })
 						written++
 					} catch (error) {
 						// 工具拒绝（超长/格式/权限）时不回退写文件——否则等于绕过校验又制造索引不一致。
@@ -509,6 +542,7 @@ export function apply(ctx, config = {}) {
 						'---\nname: ' + m.name + '\ndescription: ' + String(m.description || '').replace(/\n/g, ' ') +
 						'\ntype: ' + (m.type || 'reference') + '\nscope: user\n---\n\n' + m.body + '\n', 'utf8')
 					existingNames.add(slug.toLowerCase())
+					existingMemoryTexts.push({ name: slug, text: m.body })
 					written++
 				} catch (error) {
 					errors.push(`memory:${m.name}:${error instanceof Error ? error.message : String(error)}`)
@@ -573,7 +607,7 @@ export function apply(ctx, config = {}) {
 				}
 			}
 		}
-		return { written, errors, skipped, noteFolders: noteFoldersWritten, memoryVia: useMemoryTool ? 'tool' : 'file', memoryViaTool }
+		return { written, errors, skipped, merged, noteFolders: noteFoldersWritten, memoryVia: useMemoryTool ? 'tool' : 'file', memoryViaTool }
 	}
 	const autoWrite = (session, reason) => {
 		try {
@@ -673,7 +707,7 @@ export function apply(ctx, config = {}) {
 					}
 					const result = await writeAutoEntries(data, targets, max, agent)
 					autoWriteDebug('written', {
-						finishKind, written: result.written, skipped: result.skipped, errors: result.errors, noteFolders: result.noteFolders,
+						finishKind, written: result.written, skipped: result.skipped, merged: result.merged, errors: result.errors, noteFolders: result.noteFolders,
 						memoryVia: result.memoryVia, memoryViaTool: result.memoryViaTool,
 						provider, model, chars: transcript.length, targets,
 					})

@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-hub-auto-memory",
-  "version": "2.15.1",
+  "version": "2.16.0",
   "private": true,
   "description": "Auditable persistent memory for DeepSeek Harness: memory_* tools, a Markdown memory store, index injection and automatic consolidation. Host half of the Memory tab in the full bundle; integrates and adapts dsh-auto-memory (AskTheWay, MIT).",
   "type": "module",
@@ -27,7 +27,7 @@
     }
   },
   "dependencies": {
-    "dsh-memory-hub-core": "2.15.1"
+    "dsh-memory-hub-core": "2.16.0"
   },
   "bundleDependencies": [
     "dsh-memory-hub-core"
