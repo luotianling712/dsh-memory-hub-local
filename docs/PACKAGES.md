@@ -164,3 +164,10 @@
 - **实现（`packages/recall-check/lib/recall-check-host.js`，+82 行）**：新增 `turnTextCursor`（每会话上次 turn/end 处理到的助手正文条数）、`lastReminderTextCount`（已发候选提醒时覆盖到的正文条数）、`noteTurnText`、`queueInject`、`queueConclusionReview`、`CONCLUSION_REVIEW_ONLY_HEAD`。`selfCheck` 在 turn/end 的零候选/无新候选分支先调用 `queueConclusionReview`：只要本轮有新的助手正文（自上次 turn/end 后新增）且 `recallInjectReminder` 开着，就向前一步注入一条仅结论复盘提醒（`CONCLUSION_REVIEW_ONLY_HEAD + CONCLUSION_REVIEW_HINT + 跳过句`，213 字符/557 B）；有候选提醒时只发候选提醒、不叠加并记下正文条数。同一批正文不重复；空白轮次不发；`compaction`/`handoff` 不加发；`recallEnabled`/`recallOnTurnEnd`/`recallInjectReminder`/子代理/`off` 模式过滤沿用。零候选仍不写报告、不发界面提示（界面只对应新候选）；`recordHubRuntimeActivity` 的 `injected` 反映是否实际注入了任一种提醒，仅复盘时附 `reviewOnly:true`。不新增 LLM 调用/设置/依赖，候选抽取算法不变；`client.js` 未改（无需重建）。
 - **测试**：`test/runtime-settings.test.js` 新增 v2.8.0 两条用例（纯决策/流程/约定文案零候选→注入结论复盘提醒且无报告/无界面提示、空白轮次不发、同一批正文不重复、compaction 不发、新正文再次发；有候选只发候选提醒不叠加、下一轮纯结论补发复盘提醒、`recallInjectReminder=false` 不注入）。自有 **134/134**、vendor 30 files/299 tests、补丁锚点全过、lint 0 error；`client.js` 未变。
 - **版本/发布**：2.7.0→2.8.0（root + 9 子包 + core 依赖同步）；tag `v2.8.0`；10 个 `*-2.8.0.tgz`。
+
+## v2.17.1 轮末提醒补约定执行自检与 skill 同步检查
+
+- **问题**：`turn/end` 的 `CONCLUSION_REVIEW_HINT` 只问结论复盘，即使常驻记忆已写明「不要因改动幅度过大放弃」「全量一致含 skill 同步」，也不会主动核对本轮是否照做；`recall-check` 强断言0 反而给出已收尾的错觉。
+- **实现（`packages/recall-check/lib/recall-check-host.js`）**：`CONCLUSION_REVIEW_HINT` 增加两条固定核对项——① 约定执行自检（未查源码/未量化就降级治本方案、只留待改记忆、授权后收窄范围、半截改动留到下轮）；② skill 同步检查（改动流程/工具参数/校验口径或发现 skill 过时时核对 `$DSH_HOME/skills/*/SKILL.md` 具体位置与改法）。零候选与有新候选两处提醒均复用，零额外模型调用与读盘；不改自动写入器写盘路径。
+- **测试/升版**：工程新增 3 条断言、153/153；vendor 299/299；补丁锚点全过；新增 `tools/bump-version-safe.mjs` 以 JSON 解析安全升版；root + 9 子包与 core 依赖同步 2.17.1；主包 362679 B / SHA256 `73FAB34644AAD68DD2B68445F416E3E2AF98C96B49C0BECBF763097CE069F449`。
+- **评分/停止**：SCORING v1.3 同尺，Δ总分 +0.15、Δ准确性 0、W=1、ROI 0.15、G7 全过 → publishable=true、meaningful=false，收尾性提升，按停止条款不再启动下一项功能候选。
