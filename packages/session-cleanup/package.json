@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-hub-session-cleanup",
-  "version": "2.17.0",
+  "version": "2.17.1",
   "private": true,
   "description": "Lists and permanently deletes idle sessions and records when each session was last viewed; the idle-day threshold comes from the shared setting cleanupDays (default 7 days).",
   "type": "module",
@@ -27,7 +27,7 @@
     }
   },
   "dependencies": {
-    "dsh-memory-hub-core": "2.17.0"
+    "dsh-memory-hub-core": "2.17.1"
   },
   "bundleDependencies": [
     "dsh-memory-hub-core"

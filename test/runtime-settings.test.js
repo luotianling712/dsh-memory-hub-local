@@ -1014,6 +1014,9 @@ test('v2.8.0：零候选的 turn/end 不再静默——有助手正文就注入�
     assert.match(t1, /决策、方法\/流程、边界条件、教训、验证数据或偏好/)
     assert.match(t1, /memory_write 或 note_write/)
     assert.match(String(first?.source?.kind ?? ''), /dsh-recall-check/)
+    assert.match(t1, /约定执行自检/, 'v2.17.1：轮末提醒应包含约定执行自检')
+    assert.match(t1, /skill 同步检查/, 'v2.17.1：轮末提醒应包含 skill 同步检查')
+    assert.match(t1, /\$DSH_HOME\/skills\/\*\/SKILL\.md/, 'v2.17.1：轮末提醒应给出 skill 路径锚点')
     // 零候选只是不发「候选」提醒：不写报告、不产生界面提示
     assert.equal(existsSync(reportFile), false, '零候选不写自检报告（与旧行为一致）')
     assert.deepEqual((await callRoute(noticeRoute)).body.notices, [])

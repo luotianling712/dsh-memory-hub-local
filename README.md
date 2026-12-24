@@ -17,6 +17,7 @@
 **v2.15.0（写入前自动查重合并）**：`memory_write` 在写入前扫描可读层，若与新内容描述复述（Jaccard ≥0.7）或名字几乎同名，直接把新内容并入该条目（正文追加、关键词并集、标题/描述/类型保留原条目），不新建文件、不新增索引行；`operation: "merged"` + `mergedInto` 回执说明落点。procedure/事件记忆不合并；合并后正文超限退回新建；`autoMerge: false` 可保留两条独立记忆。详细见 `CHANGELOG.md`。
 **v2.16.0（自动写入侧也改为并入）**：自动写入器命中近义记忆时不再跳过，而是读目标条目、把新正文以 `## 自动合并（自「标题」）` 追加后经 `memory_write` 同名更新（重建索引）；超 2000 字或目标不可读时退回跳过；`auto-write-debug.log` 的 `written` 记录新增 `merged`。详细见 `CHANGELOG.md`。
 **v2.17.0（调试日志设置开关）**：新增 `autoWriteDebugEnabled`（默认 true），关闭后 `auto-write-debug.log` 不再写入；排障设施不再是无界裸文件。详细见 `CHANGELOG.md`。
+**v2.17.1（轮末提醒补约定执行与 skill 同步自检）**：`turn/end` 自检提醒在结论复盘之外固定追问约定执行自检与 skill 同步检查，不额外调模型、不读盘、不改自动写入器写盘路径。详细见 `CHANGELOG.md`。
 
 ## 统一界面
 
