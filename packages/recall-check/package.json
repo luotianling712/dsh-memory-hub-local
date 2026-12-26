@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-hub-recall-check",
-  "version": "2.17.1",
+  "version": "2.18.0",
   "private": true,
   "description": "Scans the current session for technical claims that were said but not recorded and compares them with the memory and note libraries: exposes the recall_check tool and runs automatically at context-compaction points (not at every turn end by default).",
   "type": "module",
@@ -27,7 +27,7 @@
     }
   },
   "dependencies": {
-    "dsh-memory-hub-core": "2.17.1"
+    "dsh-memory-hub-core": "2.18.0"
   },
   "bundleDependencies": [
     "dsh-memory-hub-core"

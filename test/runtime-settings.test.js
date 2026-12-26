@@ -442,7 +442,7 @@ test('v2.6.1：默认每轮回答结束后自动自检（准确性优先）；�
     const firstText = String(first.content[0].text)
     assert.match(firstText, /本轮结束时/)
     assert.match(firstText, /不是全面价值判断/)
-    assert.match(firstText, /不等于本轮没有值得记的结论/)
+    assert.match(firstText, /都不是免检信号/)
     assert.match(firstText, /决策、方法\/流程、边界条件、教训、验证数据或偏好/)
     assert.doesNotMatch(firstText, /同轮登记 note-index/)
     assert.equal(existsSync(reportFile), true)
@@ -1017,8 +1017,18 @@ test('v2.8.0：零候选的 turn/end 不再静默——有助手正文就注入�
     assert.match(t1, /约定执行自检/, 'v2.17.1：轮末提醒应包含约定执行自检')
     assert.match(t1, /skill 同步检查/, 'v2.17.1：轮末提醒应包含 skill 同步检查')
     assert.match(t1, /\$DSH_HOME\/skills\/\*\/SKILL\.md/, 'v2.17.1：轮末提醒应给出 skill 路径锚点')
-    // 零候选只是不发「候选」提醒：不写报告、不产生界面提示
+    assert.match(t1, /强断言 0 或候选只是现场文件名，都不是免检信号/, 'v2.18.0：明确禁止把强断言 0 当免检信号')
+    assert.match(t1, /必须在回复里逐项给出可核验结果/, 'v2.18.0：要求可核验收尾结果而非仅追问')
+    assert.match(t1, /特别检查过程中的排障方法与失败边界/, 'v2.18.0：结论复盘须覆盖过程方法')
+    assert.match(t1, /① 结论复盘.*② 约定执行自检.*③ skill 同步检查/s, 'v2.18.0：三项核对清单完整')
+    // 零候选只发复盘提醒：不写报告，但产生一条界面提示（v2.18.0 结束即可见）
     assert.equal(existsSync(reportFile), false, '零候选不写自检报告（与旧行为一致）')
+    const reviewNotices = (await callRoute(noticeRoute)).body.notices
+    assert.equal(reviewNotices.length, 1, 'v2.18.0：零候选复盘提醒同步留一条界面提示')
+    assert.equal(reviewNotices[0].reviewOnly, true)
+    assert.equal((await callRoute(noticeRoute, {
+      method: 'POST', contentType: 'application/json', body: { action: 'consume', id: reviewNotices[0].id },
+    })).body.consumed, true)
     assert.deepEqual((await callRoute(noticeRoute)).body.notices, [])
 
     // 同一批正文再来一次 turn/end：不重复注入

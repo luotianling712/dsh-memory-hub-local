@@ -171,3 +171,9 @@
 - **实现（`packages/recall-check/lib/recall-check-host.js`）**：`CONCLUSION_REVIEW_HINT` 增加两条固定核对项——① 约定执行自检（未查源码/未量化就降级治本方案、只留待改记忆、授权后收窄范围、半截改动留到下轮）；② skill 同步检查（改动流程/工具参数/校验口径或发现 skill 过时时核对 `$DSH_HOME/skills/*/SKILL.md` 具体位置与改法）。零候选与有新候选两处提醒均复用，零额外模型调用与读盘；不改自动写入器写盘路径。
 - **测试/升版**：工程新增 3 条断言、153/153；vendor 299/299；补丁锚点全过；新增 `tools/bump-version-safe.mjs` 以 JSON 解析安全升版；root + 9 子包与 core 依赖同步 2.17.1；主包 362679 B / SHA256 `73FAB34644AAD68DD2B68445F416E3E2AF98C96B49C0BECBF763097CE069F449`。
 - **评分/停止**：SCORING v1.3 同尺，Δ总分 +0.15、Δ准确性 0、W=1、ROI 0.15、G7 全过 → publishable=true、meaningful=false，收尾性提升，按停止条款不再启动下一项功能候选。
+
+## v2.18.0 轮末提醒升级为可核验收尾清单
+
+- **问题（用户指正）**：v2.17.1 的提醒仍是「追问」而非可核验输出要求；实际执行中仍把 `recall-check` 强断言 0 当免检信号，漏记过程排障方法，且未在同轮核对 skill 目录。
+- **实现（`packages/recall-check/lib/recall-check-host.js`）**：`CONCLUSION_REVIEW_HINT` 改为三项必须逐项给出可核验结果（结论为「无」也要写明）——① 结论复盘（特别检查过程中的排障方法与失败边界，不只记最终配置或结果）；② 约定执行自检；③ skill 同步检查（查过不存在或未改动也写明依据）；首句明写「强断言 0 或候选只是现场文件名，都不是免检信号」。`queueConclusionReview` 同步调用 `rememberNotice`，零候选复盘提醒也留一条界面提示。零额外模型调用、零读盘，不改自动写入器写盘路径。
+- **测试/升版**：`test/runtime-settings.test.js` 新增 5 条断言（158/158）；vendor 299/299；root + 9 子包与 core 依赖同步 2.18.0。
