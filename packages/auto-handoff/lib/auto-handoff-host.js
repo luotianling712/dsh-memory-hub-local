@@ -45,6 +45,7 @@ const TEMPLATE_CONTENT = `# 交接单模板
 - 路径或资源 → 用来干什么（关键行号附上）
 
 ## 下一步第一个动作
+- 每个动作后标授权状态：auth: granted（用户已授权，可直接执行）/ auth: required（只能做方案准备与取证，执行前须用户确认）
 - 具体到一个工具调用或一句指令
 
 ## 旧会话指针
@@ -127,6 +128,37 @@ export function deriveHandoffTitle(content, passedTitle) {
     }
   }
   return '会话交接 ' + new Date().toISOString().slice(0, 16).replace('T', ' ')
+}
+
+/**
+ * D-001 修复：从交接单的「下一步第一个动作」节解析授权状态，避免自动交接把「需授权」的动作当已确认。
+ * 只读该节（到下一个 `##` 为止），避免正文其它位置的授权字样干扰。
+ * 返回 'granted' | 'required' | 'unmarked'：
+ * - 出现 `auth: required`（或「需授权/待授权」）= required；
+ * - 只出现 `auth: granted` = granted；
+ * - 两者同时出现按 required（保守）；该节缺失或没标 = unmarked（调用方按 required 处理）。
+ */
+export function readNextActionAuth(content) {
+  const text = typeof content === 'string' ? content : ''
+  const lines = text.split('\n')
+  const body = []
+  let inSection = false
+  for (const line of lines) {
+    if (!inSection) {
+      if (/^##\s+下一步第一个动作/.test(line)) inSection = true
+      continue
+    }
+    if (/^##\s+/.test(line)) break
+    body.push(line)
+  }
+  if (!inSection) return 'unmarked'
+  const section = body.join('\n')
+  // 「需授权」要容得下「需用户授权」「需要用户确认」这几种自然语言写法，否则历史交接单会漏判。
+  const required = /auth\s*[:：]\s*required/i.test(section) || /需(?:要)?[^。\n]{0,6}(?:授权|确认)|待(?:授权|确认)/.test(section)
+  const granted = /auth\s*[:：]\s*granted/i.test(section)
+  if (required) return 'required'
+  if (granted) return 'granted'
+  return 'unmarked'
 }
 
 /**
@@ -426,6 +458,13 @@ export function apply(ctx, config = {}) {
         pendingOpen = pendingValue
         pendingByCwd.set(normalizeCwdForCompare(cwd), pendingValue)
         try {
+          // D-001 修复：注入文案不再无条件「直接执行」。交接单「下一步第一个动作」未标 granted 时，
+          // 只允许准备与取证，执行前须用户确认（历史事故：需授权的功能改造被自动越过）。
+          const auth = readNextActionAuth(content)
+          const instruction = auth === 'granted'
+            ? '读取后直接执行交接单里的「下一步第一个动作」，不要重复询问已完成的信息。'
+            : '读取后先做允许的准备与取证（读文件、复现、对比现状），把方案与证据准备充分；' +
+              '该动作被标注为需授权（或未标注授权状态），涉及执行、改配置、改插件代码、删除或覆盖数据之前必须向用户请求确认，不得自动越过。'
           await svc.prompt(
             {
               sessionId: newSessionId,
@@ -436,7 +475,7 @@ export function apply(ctx, config = {}) {
                   type: 'text',
                   text:
                     `[会话交接] 请先读 ${HANDOFF_RELATIVE}，按交接单继续。` +
-                    '读取后直接执行交接单里的「下一步第一个动作」，不要重复询问已完成的信息。',
+                    instruction,
                 },
               ],
             },

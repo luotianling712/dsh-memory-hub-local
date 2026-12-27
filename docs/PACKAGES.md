@@ -177,3 +177,10 @@
 - **问题（用户指正）**：v2.17.1 的提醒仍是「追问」而非可核验输出要求；实际执行中仍把 `recall-check` 强断言 0 当免检信号，漏记过程排障方法，且未在同轮核对 skill 目录。
 - **实现（`packages/recall-check/lib/recall-check-host.js`）**：`CONCLUSION_REVIEW_HINT` 改为三项必须逐项给出可核验结果（结论为「无」也要写明）——① 结论复盘（特别检查过程中的排障方法与失败边界，不只记最终配置或结果）；② 约定执行自检；③ skill 同步检查（查过不存在或未改动也写明依据）；首句明写「强断言 0 或候选只是现场文件名，都不是免检信号」。`queueConclusionReview` 同步调用 `rememberNotice`，零候选复盘提醒也留一条界面提示。零额外模型调用、零读盘，不改自动写入器写盘路径。
 - **测试/升版**：`test/runtime-settings.test.js` 新增 5 条断言（158/158）；vendor 299/299；root + 9 子包与 core 依赖同步 2.18.0。
+
+## v2.19.0 自动交接尊重交接单的授权状态（D-001）
+
+- **问题**：交接单「下一步第一个动作」写着「需用户授权」时，`handoff_now` 的注入文案仍无条件「读取后直接执行」，导致需授权的功能改造被自动越过（2026-12-27 S-022 事故，`logs/dsh-mechanism-issues.md` D-001）。
+- **实现（`packages/auto-handoff/lib/auto-handoff-host.js`，+40 行）**：新增导出 `readNextActionAuth(content)`，只解析「下一步第一个动作」节（到下一个 `##` 为止）——显式 `auth: required` 或「需用户授权 / 需要用户确认」判 `required`；只出现 `auth: granted` 判 `granted`；两者同现按 `required`；该节缺失或无标记判 `unmarked`。注入文案分支：`granted` 保持「直接执行」；其余（`required`/`unmarked`）改为「先做准备与取证，涉及执行、改配置、改插件代码、删除或覆盖数据前须用户确认」。内置交接单模板与工作区 `template.md` 的「下一步第一个动作」节要求每个动作标明授权状态。
+- **设计取舍**：未标注按保守口径（须确认）——宁可多问一次，不让需授权动作被自动越过；自然语言「用户已授权」不算显式 `granted`（没有 `auth: granted` 标记就不直行）。
+- **测试/升版**：`test/auto-handoff.test.js` 新增 4 条（解析函数 5 种标记形态、三种注入文案分支）；工程 157/157；vendor 299/299；补丁锚点全过；root + 9 子包与 core 依赖同步 2.19.0。

@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, existsSync, writeFileSync } from 
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { apply } from '../index.js'
+import { readNextActionAuth } from '../packages/auto-handoff/lib/auto-handoff-host.js'
 
 function tempRoots() {
   const root = mkdtempSync(join(tmpdir(), 'dsh-memory-hub-handoff-'))
@@ -453,4 +454,57 @@ test('attach 遇到 header cwd 不匹配时把宿主错误原样返回', async (
   assert.equal(bad.status, 400)
   assert.equal(bad.body.ok, false)
   assert.match(bad.body.error, /elsewhere/)
+})
+
+// D-001 修复：自动交接必须尊重交接单的授权状态，不得把「需授权」的动作当成已确认（历史事故：S-022 被自动越过）。
+test('readNextActionAuth：只认「下一步第一个动作」节的显式标记', () => {
+  const granted = '## 任务\n- 目标：x\n\n## 下一步第一个动作\n- `auth: granted`（用户已授权）\n- 跑自检\n'
+  assert.equal(readNextActionAuth(granted), 'granted')
+  const required = '## 下一步第一个动作\n- `auth: required` 改插件代码\n## 旧会话指针\n- auth: granted\n'
+  assert.equal(readNextActionAuth(required), 'required')
+  // 自然语言「需用户授权」也算需授权（历史交接单写法）。
+  assert.equal(readNextActionAuth('## 下一步第一个动作\n- 该动作需用户授权\n'), 'required')
+  // 两种标记同时出现按 required（保守）。
+  assert.equal(readNextActionAuth('## 下一步第一个动作\n- auth: granted 读文件\n- auth: required 改代码\n'), 'required')
+  // 没有标记、没有该节：都按 unmarked 交给调用方保守处理。
+  assert.equal(readNextActionAuth('## 下一步第一个动作\n- 跑自检\n'), 'unmarked')
+  assert.equal(readNextActionAuth('## 任务\n- 目标：x\n'), 'unmarked')
+  assert.equal(readNextActionAuth(''), 'unmarked')
+  // 自然语言「用户已授权」不算显式 granted：没有 auth: granted 标记就按保守口径判 unmarked（宁可多问一次）。
+  assert.equal(readNextActionAuth('## 下一步第一个动作\n- 用户已授权，直接做\n'), 'unmarked')
+})
+
+test('handoff_now 对 auth: required 的交接单注入「须确认」而不是「直接执行」', async () => {
+  const h = await harness()
+  const tool = h.tools.find((t) => t.name === 'handoff_now')
+  const session = { id: 'session-auth-required', header: { cwd: h.root } }
+  await tool.execute({
+    content: '# 交接单\n\n## 任务\n- 目标：改插件\n\n## 下一步第一个动作\n- `auth: required` 改 auto-handoff 注入层\n',
+  }, { agent: { session } })
+  assert.equal(h.prompts.length, 1)
+  const text = h.prompts[0].content[0].text
+  assert.match(text, /请求确认|须用户确认/)
+  assert.doesNotMatch(text, /直接执行/)
+})
+
+test('handoff_now 对 auth: granted 的交接单保持直接执行', async () => {
+  const h = await harness()
+  const tool = h.tools.find((t) => t.name === 'handoff_now')
+  const session = { id: 'session-auth-granted', header: { cwd: h.root } }
+  await tool.execute({
+    content: '# 交接单\n\n## 任务\n- 目标：继续\n\n## 下一步第一个动作\n- `auth: granted` 跑自检\n',
+  }, { agent: { session } })
+  assert.match(h.prompts[0].content[0].text, /直接执行/)
+})
+
+test('handoff_now 对未标注授权状态的交接单按保守口径要求确认', async () => {
+  const h = await harness()
+  const tool = h.tools.find((t) => t.name === 'handoff_now')
+  const session = { id: 'session-auth-unmarked', header: { cwd: h.root } }
+  await tool.execute({
+    content: '# 交接单\n\n## 任务\n- 目标：未知授权\n\n## 下一步第一个动作\n- 跑自检\n',
+  }, { agent: { session } })
+  const text = h.prompts[0].content[0].text
+  assert.match(text, /请求确认|须用户确认/)
+  assert.doesNotMatch(text, /直接执行/)
 })
