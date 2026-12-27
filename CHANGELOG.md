@@ -3,6 +3,14 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.19.1 — 2026-12-28
+
+**极小更新（闲置会话清理改走进程内删除，修 D-002）**：
+- 背景：`session_cleanup_delete` 以裸 HTTP 回环调用 `dsh-manage-session` 的 `/session-history-purge`，插件进程没有 Web GUI 鉴权 cookie，删除时被 401 拦下（用户报错原文「清理失败：会话管理接口无响应（HTTP 401）」，`logs/dsh-mechanism-issues.md` D-002）。
+- 修法：`packages/session-cleanup/lib/session-cleanup-host.js` 优先走宿主进程内删除 provider `sessionDeletionProvider`（dsh-manage-session 登记、version 1，逐条 `delete()`）；provider 缺失或自报不可用时才回退 HTTP。路由与工具返回统一形状并带 `via: provider|http`，工具释放字节数按实际删除的候选统计。
+- 测试：新增 3 条（provider 优先且不发 HTTP、provider 拒绝如实报错、provider 不可用时回退 HTTP）；工程 160/160、vendor 299/299、补丁锚点全过。
+- 顺带：`tools/pack-packages.mjs` 打包前校验根依赖 / 子包版本 / core 依赖与本版一致（2.19.0 曾漏同步根包对 8 个子包的 dependencies）。
+
 ## 2.19.0 — 2026-12-28
 
 **一般更新（自动交接尊重交接单的授权状态，修 D-001）**：

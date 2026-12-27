@@ -24,6 +24,24 @@ const VERSION = rootPkg.version
 const CORE_NAME = 'dsh-memory-hub-core'
 const MODULE_DIRS = ['auto-memory', 'notes', 'recall-check', 'auto-handoff', 'session-history', 'session-cleanup', 'instructions', 'vault']
 
+// 发布前一致性校验：根依赖、子包版本、core 依赖必须都等于本版版本号，任一处漏同步直接拦。
+// 2.19.0 曾漏同步根包对 8 个子包的 dependencies（tgz 里带着 2.18.0 依赖，靠安装器兜底才没出事）。
+{
+  const problems = []
+  const expected = [CORE_NAME, ...MODULE_DIRS.map((d) => 'dsh-memory-hub-' + d)]
+  for (const name of expected) {
+    const spec = rootPkg.dependencies?.[name]
+    if (spec === undefined) problems.push('根依赖缺 ' + name)
+    else if (spec !== VERSION) problems.push('根依赖 ' + name + '=' + spec + '（应为 ' + VERSION + '）')
+  }
+  for (const dir of MODULE_DIRS) {
+    const pkg = JSON.parse(readFileSync(join(root, 'packages', dir, 'package.json'), 'utf8'))
+    if (pkg.version !== VERSION) problems.push(pkg.name + ' version=' + pkg.version)
+    if (pkg.dependencies?.[CORE_NAME] !== VERSION) problems.push(pkg.name + ' core 依赖=' + (pkg.dependencies?.[CORE_NAME] ?? '无'))
+  }
+  if (problems.length) throw new Error('版本未同步，拒绝打包：' + problems.join('；'))
+}
+
 if (!skipBuild) {
   console.log('> node tools/build-client.mjs')
   execFileSync(process.execPath, [join(here, 'build-client.mjs')], { cwd: root, stdio: 'inherit' })

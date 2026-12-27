@@ -173,3 +173,119 @@ test('扫描候选、记录查看并重校验后调用 manage-session 清理', a
     h.restore()
   }
 })
+
+// D-002：进程内删除 provider 优先于 manage-session HTTP —— 后者要过 Web GUI 鉴权，插件进程没有 cookie，会拿 401。
+const idleSessionQuery = (id) => ({
+  listSessions: async () => [{ header: { id, cwd: 'C:/w', createdAt: OLD, origin: null }, live: false }],
+  readTitleSnapshots: async (ids) => ids.map((sessionId) => ({
+    sessionId, status: 'fulfilled', value: { title: { title: 'T-' + sessionId } },
+  })),
+})
+
+function putIdle(dshHome, id, bytes = 1024) {
+  const dir = join(dshHome, 'sessions', '--C-w--', id)
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, 'session.v4.jsonl.zstd')
+  writeFileSync(file, 'x'.repeat(bytes))
+  utimesSync(file, new Date(OLD), new Date(OLD))
+}
+
+test('有宿主删除 provider 时走进程内删除，不发 manage-session HTTP 请求（D-002）', async () => {
+  const deleted = []
+  const h = await mount({
+    sessionQuery: idleSessionQuery('session-gone'),
+    sessionDeletionProvider: {
+      version: 1,
+      implementation: { name: 'test-provider', version: '1' },
+      available: async () => true,
+      delete: async (id) => { deleted.push(id) },
+    },
+  })
+  try {
+    putIdle(h.dshHome, 'session-gone', 1024)
+    const originalFetch = globalThis.fetch
+    let fetched = 0
+    globalThis.fetch = async () => { fetched += 1; throw new Error('不应发出 HTTP 请求') }
+    try {
+      const route = h.routes.find((r) => r.path === '/api/memory-hub/sessions/cleanup')
+      const ok = await callRoute(route, { method: 'POST', body: { sessionIds: ['session-gone'], days: 30 } })
+      assert.equal(ok.status, 200)
+      assert.equal(ok.body.ok, true)
+      assert.equal(ok.body.via, 'provider')
+      assert.deepEqual(deleted, ['session-gone'])
+      assert.equal(fetched, 0, 'provider 可用时不得回退 HTTP')
+
+      const tool = h.tools.find((t) => t.name === 'session_cleanup_delete')
+      const text = await tool.execute({ sessionIds: ['session-gone'], days: 30 })
+      assert.match(text, /已清理 1 个会话/)
+      assert.match(text, /1\.0 KB|1024 B/)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  } finally {
+    h.restore()
+  }
+})
+
+test('宿主 provider 拒绝删除时如实返回错误，不静默成功', async () => {
+  const h = await mount({
+    sessionQuery: idleSessionQuery('session-busy'),
+    sessionDeletionProvider: {
+      version: 1,
+      implementation: { name: 'test-provider', version: '1' },
+      available: async () => true,
+      delete: async () => { throw new Error('会话删除被宿主拒绝：session-active') },
+    },
+  })
+  try {
+    putIdle(h.dshHome, 'session-busy', 512)
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async () => { throw new Error('不应发出 HTTP 请求') }
+    try {
+      const route = h.routes.find((r) => r.path === '/api/memory-hub/sessions/cleanup')
+      const blocked = await callRoute(route, { method: 'POST', body: { sessionIds: ['session-busy'], days: 30 } })
+      assert.equal(blocked.status, 502)
+      assert.equal(blocked.body.ok, false)
+      assert.match(blocked.body.error, /session-active|宿主拒绝/)
+      const tool = h.tools.find((t) => t.name === 'session_cleanup_delete')
+      const text = await tool.execute({ sessionIds: ['session-busy'], days: 30 })
+      assert.match(text, /删除失败/)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  } finally {
+    h.restore()
+  }
+})
+
+test('provider 自报不可用时回退 manage-session HTTP', async () => {
+  const h = await mount({
+    sessionQuery: idleSessionQuery('session-fallback'),
+    sessionDeletionProvider: {
+      version: 1,
+      implementation: { name: 'test-provider', version: '1' },
+      available: async () => false,
+      delete: async () => { throw new Error('不应被调用') },
+    },
+  })
+  try {
+    putIdle(h.dshHome, 'session-fallback', 1024)
+    const originalFetch = globalThis.fetch
+    let called = null
+    globalThis.fetch = async (url, init) => {
+      called = { url, body: JSON.parse(init.body) }
+      return { ok: true, status: 200, json: async () => ({ ok: true, purged: 1, freedBytes: 1024 }) }
+    }
+    try {
+      const route = h.routes.find((r) => r.path === '/api/memory-hub/sessions/cleanup')
+      const ok = await callRoute(route, { method: 'POST', body: { sessionIds: ['session-fallback'], days: 30 } })
+      assert.equal(ok.status, 200)
+      assert.equal(ok.body.via, 'http')
+      assert.equal(called.url, 'http://127.0.0.1:11878/manage-session/api/session-history-purge')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  } finally {
+    h.restore()
+  }
+})

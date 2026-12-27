@@ -17,6 +17,7 @@
 **v2.15.0（写入前自动查重合并）**：`memory_write` 在写入前扫描可读层，若与新内容描述复述（Jaccard ≥0.7）或名字几乎同名，直接把新内容并入该条目（正文追加、关键词并集、标题/描述/类型保留原条目），不新建文件、不新增索引行；`operation: "merged"` + `mergedInto` 回执说明落点。procedure/事件记忆不合并；合并后正文超限退回新建；`autoMerge: false` 可保留两条独立记忆。详细见 `CHANGELOG.md`。
 **v2.16.0（自动写入侧也改为并入）**：自动写入器命中近义记忆时不再跳过，而是读目标条目、把新正文以 `## 自动合并（自「标题」）` 追加后经 `memory_write` 同名更新（重建索引）；超 2000 字或目标不可读时退回跳过；`auto-write-debug.log` 的 `written` 记录新增 `merged`。详细见 `CHANGELOG.md`。
 **v2.17.0（调试日志设置开关）**：新增 `autoWriteDebugEnabled`（默认 true），关闭后 `auto-write-debug.log` 不再写入；排障设施不再是无界裸文件。详细见 `CHANGELOG.md`。
+**v2.19.1（闲置会话清理走进程内删除）**：`session_cleanup_delete` 优先走宿主 `sessionDeletionProvider`，不再以裸 HTTP 回环调用 `/manage-session/api/session-history-purge`（插件进程没有浏览器鉴权 cookie，删除会拿 401）；provider 缺失或不可用才回退 HTTP。详细见 `CHANGELOG.md`。
 **v2.19.0（自动交接尊重授权状态）**：交接单「下一步第一个动作」显式 `auth: required` 或自然语言「需用户授权」时，新会话注入「先做准备与取证、执行前须用户确认」；只有显式 `auth: granted` 才直接执行，未标注按需授权处理（保守）。详细见 `CHANGELOG.md`。
 **v2.18.0（轮末提醒升级为可核验收尾清单）**：`turn/end` 自检提醒要求逐项给出结论复盘、约定执行自检、skill 同步检查的可核验结果，明确强断言 0 不是免检信号，并同步留界面提示；零额外模型调用、零读盘。详细见 `CHANGELOG.md`。
 **v2.17.1（轮末提醒补约定执行与 skill 同步自检）**：`turn/end` 自检提醒在结论复盘之外固定追问约定执行自检与 skill 同步检查，不额外调模型、不读盘、不改自动写入器写盘路径。详细见 `CHANGELOG.md`。

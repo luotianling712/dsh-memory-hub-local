@@ -184,3 +184,10 @@
 - **实现（`packages/auto-handoff/lib/auto-handoff-host.js`，+40 行）**：新增导出 `readNextActionAuth(content)`，只解析「下一步第一个动作」节（到下一个 `##` 为止）——显式 `auth: required` 或「需用户授权 / 需要用户确认」判 `required`；只出现 `auth: granted` 判 `granted`；两者同现按 `required`；该节缺失或无标记判 `unmarked`。注入文案分支：`granted` 保持「直接执行」；其余（`required`/`unmarked`）改为「先做准备与取证，涉及执行、改配置、改插件代码、删除或覆盖数据前须用户确认」。内置交接单模板与工作区 `template.md` 的「下一步第一个动作」节要求每个动作标明授权状态。
 - **设计取舍**：未标注按保守口径（须确认）——宁可多问一次，不让需授权动作被自动越过；自然语言「用户已授权」不算显式 `granted`（没有 `auth: granted` 标记就不直行）。
 - **测试/升版**：`test/auto-handoff.test.js` 新增 4 条（解析函数 5 种标记形态、三种注入文案分支）；工程 157/157；vendor 299/299；补丁锚点全过；root + 9 子包与 core 依赖同步 2.19.0。
+
+## v2.19.1 闲置会话清理改走进程内删除（D-002）
+
+- **问题**：`session_cleanup_delete` 以裸 `fetch` 调 `http://<authority>/manage-session/api/session-history-purge`，该路由要过 Web GUI 鉴权；插件进程没有浏览器 cookie，删除被 401 拦下（报错文案「会话管理接口无响应（HTTP 401）」正是该分支）。
+- **实现（`packages/session-cleanup/lib/session-cleanup-host.js`，+45 行）**：新增 `hostDeletionProvider(ctx)` 取宿主 `sessionDeletionProvider`（dsh-manage-session 提供、version 1）；`purgeViaProvider` 逐条 `delete()` 并汇总失败；`purgeSessions` 优先 provider，缺失或 `available()===false` 才回退原 HTTP。路由与工具统一返回 `via: provider|http`；工具释放字节按实际删除的候选求和，不再依赖宿主返回。
+- **设计取舍**：不伪造 dsh-auth cookie、不读凭据文件；provider 是宿主公开契约，删除仍走与面板同一条物理删除链路，且 provider 会拒绝活跃/排程会话。
+- **测试/升版**：`test/session-cleanup.test.js` 新增 3 条（provider 优先且不发 HTTP、provider 拒绝如实报错、不可用时回退 HTTP）；工程 160/160；vendor 299/299；补丁锚点全过；`tools/pack-packages.mjs` 增加打包前版本一致性校验（根依赖/子包/ core 依赖）；root + 9 子包与 core 依赖同步 2.19.1。

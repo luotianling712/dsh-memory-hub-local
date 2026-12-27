@@ -214,6 +214,51 @@ function validIds(value) {
   return [...new Set(value.filter((id) => typeof id === 'string' && id.trim() !== '').map((id) => id.trim()))]
 }
 
+/**
+ * D-002 修复：优先走宿主进程内的删除 provider（dsh-manage-session 的 `sessionDeletionProvider`，version 1），
+ * 不再以裸 HTTP 回环调用 `/manage-session/api/session-history-purge`——那条路要过 Web GUI 鉴权，
+ * 插件进程没有浏览器 cookie，实测拿到 HTTP 401（报错原文「会话管理接口无响应（HTTP 401）」）。
+ */
+function hostDeletionProvider(ctx) {
+  try {
+    const provider = ctx?.get?.('sessionDeletionProvider')
+    if (provider && typeof provider.delete === 'function') return provider
+  } catch {}
+  return undefined
+}
+
+/** 逐条经宿主 provider 删除；provider 自报不可用时返回 null，由调用方回退 HTTP 通道。 */
+async function purgeViaProvider(provider, sessionIds) {
+  if (typeof provider.available === 'function') {
+    try { if (!(await provider.available())) return null } catch { return null }
+  }
+  const purged = []
+  const failed = []
+  for (const id of sessionIds) {
+    try {
+      await provider.delete(id)
+      purged.push(id)
+    } catch (error) {
+      failed.push({ id, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  if (purged.length === 0) {
+    return { ok: false, error: '会话删除被宿主拒绝：' + failed.map((f) => f.id + '→' + f.error).join('；').slice(0, 300), failed }
+  }
+  return { ok: true, purged: purged.length, purgedIds: purged, failed }
+}
+
+/** 统一删除入口：provider 优先，缺失或不可用才回退 manage-session HTTP。 */
+async function purgeSessions(ctx, req, sessionIds) {
+  const provider = hostDeletionProvider(ctx)
+  if (provider) {
+    const viaProvider = await purgeViaProvider(provider, sessionIds)
+    if (viaProvider) return { ...viaProvider, via: 'provider' }
+  }
+  const viaHttp = await purgeViaManageSession(ctx, req, sessionIds)
+  return { ...viaHttp, via: 'http' }
+}
+
 const toolOutput = {
   schema: { type: 'string' },
   render: (_args, value) => [{ type: 'text', text: value }],
@@ -289,7 +334,7 @@ export function apply(ctx, config = {}) {
             blocked,
           })
         }
-        const result = await purgeViaManageSession(ctx, req, ids)
+        const result = await purgeSessions(ctx, req, ids)
         if (!result.ok) return writeJson(res, 502, result)
         writeJson(res, 200, result)
       } catch (error) {
@@ -361,9 +406,14 @@ export function apply(ctx, config = {}) {
       if (blocked.length > 0) {
         return `以下会话已不在可清理列表里（可能已收藏、有新活动或刚被查看），未执行删除：${blocked.join(', ')}`
       }
-      const result = await purgeViaManageSession(ctx, null, ids)
+      const result = await purgeSessions(ctx, null, ids)
       if (!result.ok) return `删除失败：${result.error}`
-      return `已清理 ${result.purged ?? ids.length} 个会话，释放约 ${formatBytes(result.freedBytes ?? 0)}。` +
+      const bytesById = new Map(candidates.items.map((item) => [item.id, item.bytes ?? 0]))
+      const freedBytes = Number.isFinite(result.freedBytes)
+        ? result.freedBytes
+        : (Array.isArray(result.purgedIds) ? result.purgedIds : ids)
+          .reduce((sum, id) => sum + (bytesById.get(id) ?? 0), 0)
+      return `已清理 ${result.purged ?? ids.length} 个会话，释放约 ${formatBytes(freedBytes)}。` +
         (result.requiresRestart ? '（侧栏显示可能需刷新或重启后更新）' : '')
     },
   })
