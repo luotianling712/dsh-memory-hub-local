@@ -106,6 +106,18 @@ test('会话标签带工作区范围选择与 attach 文案', () => {
   assert.ok(tailSource.includes("scope === 'all'"), '范围切换应影响 cwd 参数')
 })
 
+test('闲置清理面板带全选 / 取消全选按钮', () => {
+  // 候选多时逐个点太慢：全选只作用于本次扫描出的候选，已全选时按钮变为取消全选，重新扫描重置选择。
+  for (const key of ['cleanupSelectAll', 'cleanupClearSelection']) {
+    assert.ok(tailSource.includes(key + ':'), '缺少文案键 ' + key)
+  }
+  assert.ok(tailSource.includes('const toggleAllCleanup = () =>'), '应有全选切换逻辑')
+  assert.ok(tailSource.includes('const allSelected = '), '应计算当前候选是否已全选')
+  assert.ok(tailSource.includes('cleanupItems.every('), '全选判定应基于当前扫描出的候选')
+  assert.ok(tailSource.includes('onClick: toggleAllCleanup'), '按钮应接到全选切换')
+  assert.ok(tailSource.includes('setCleanupSelected({})'), '重新扫描应重置选择')
+})
+
 test('会话详情带「归入当前工作区」入口并以 attach 动作打到交接路由', () => {
   // SessionsPanel 不对外导出，只能守门式断言构建产物里的接线与文案键。
   assert.ok(tailSource.includes("action: 'attach'"), '应发送 attach 动作')

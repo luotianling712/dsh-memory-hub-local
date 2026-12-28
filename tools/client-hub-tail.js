@@ -173,6 +173,8 @@
       cleanupTitle: '闲置会话清理',
       cleanupDesc: '列出未收藏、且超过「会话设置」里设定天数没有对话活动、也没有被查看/检索的会话。从侧栏打开一个会话、或在这里检索/查看它，都算「查看」。清理前需要你勾选并确认；删除不可恢复，会释放会话文件与投影缓存占用的磁盘空间。',
       cleanupScan: '扫描闲置会话',
+      cleanupSelectAll: '全选',
+      cleanupClearSelection: '取消全选',
       cleanupScanning: '正在扫描…',
       cleanupEmpty: '没有符合条件的闲置会话。',
       cleanupLastActive: '最后活动',
@@ -400,6 +402,8 @@
       cleanupTitle: 'Dormant session cleanup',
       cleanupDesc: 'Lists sessions that are not favorited and have had neither conversation activity nor viewing/search for longer than the number of days set in Session settings. Opening a session from the sidebar, or searching/viewing it here, counts as viewed. Tick the sessions and confirm; deletion is permanent and frees the session files and projection cache.',
       cleanupScan: 'Scan dormant sessions',
+      cleanupSelectAll: 'Select all',
+      cleanupClearSelection: 'Clear selection',
       cleanupScanning: 'Scanning…',
       cleanupEmpty: 'No dormant sessions match.',
       cleanupLastActive: 'Last active',
@@ -814,6 +818,20 @@
         })
       }
 
+      // 全选 / 取消全选：只对当前扫描出的候选生效。有任何一条未勾选就是「全选」，已全选时按钮变为「取消全选」。
+      const allSelected = Array.isArray(cleanupItems) && cleanupItems.length > 0
+        && cleanupItems.every((item) => cleanupSelected[item.id] === true)
+      const toggleAllCleanup = () => {
+        setCleanupConfirm(false)
+        if (allSelected) {
+          setCleanupSelected({})
+          return
+        }
+        const next = {}
+        for (const item of cleanupItems ?? []) next[item.id] = true
+        setCleanupSelected(next)
+      }
+
       const deleteCleanup = async () => {
         const ids = Object.keys(cleanupSelected).filter((id) => cleanupSelected[id])
         if (ids.length === 0) {
@@ -952,6 +970,16 @@
           'div',
           { className: 'mh-actions' },
           createEl('button', { type: 'button', className: 'mh-btn', disabled: cleanupLoading, onClick: scanCleanup }, cleanupLoading ? t('cleanupScanning') : t('cleanupScan')),
+          createEl(
+            'button',
+            {
+              type: 'button',
+              className: 'mh-btn',
+              disabled: cleanupLoading || !Array.isArray(cleanupItems) || cleanupItems.length === 0,
+              onClick: toggleAllCleanup,
+            },
+            allSelected ? t('cleanupClearSelection') : t('cleanupSelectAll'),
+          ),
           createEl(
             'button',
             { type: 'button', className: 'mh-btn mh-btn-primary', disabled: cleanupBusy || selectedCount === 0, onClick: deleteCleanup },

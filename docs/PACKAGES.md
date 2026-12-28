@@ -191,3 +191,9 @@
 - **实现（`packages/session-cleanup/lib/session-cleanup-host.js`，+45 行）**：新增 `hostDeletionProvider(ctx)` 取宿主 `sessionDeletionProvider`（dsh-manage-session 提供、version 1）；`purgeViaProvider` 逐条 `delete()` 并汇总失败；`purgeSessions` 优先 provider，缺失或 `available()===false` 才回退原 HTTP。路由与工具统一返回 `via: provider|http`；工具释放字节按实际删除的候选求和，不再依赖宿主返回。
 - **设计取舍**：不伪造 dsh-auth cookie、不读凭据文件；provider 是宿主公开契约，删除仍走与面板同一条物理删除链路，且 provider 会拒绝活跃/排程会话。
 - **测试/升版**：`test/session-cleanup.test.js` 新增 3 条（provider 优先且不发 HTTP、provider 拒绝如实报错、不可用时回退 HTTP）；工程 160/160；vendor 299/299；补丁锚点全过；`tools/pack-packages.mjs` 增加打包前版本一致性校验（根依赖/子包/ core 依赖）；root + 9 子包与 core 依赖同步 2.19.1。
+
+## v2.20.0 闲置清理加全选 / 取消全选
+
+- **问题**：清理候选多时（本机实测 28 个）只能逐个勾选，批量清理成本高。
+- **实现（`tools/client-hub-tail.js`，清理面板）**：扫描与删除按钮之间加切换按钮——`allSelected` 按当前扫描出的候选求值（`cleanupItems.every`），有任何一条未勾选时显示「全选」（一次勾满），已全选时显示「取消全选」（清空）；重新扫描沿用原有 `setCleanupSelected({})` 重置。中英文各加 `cleanupSelectAll` / `cleanupClearSelection` 文案键。
+- **构建/测试/升版**：`SKIP_VENDOR_BUILD=1 node tools/build-client.mjs` 重建压缩产物（538859 → 351132 B）；`test/client.test.js` 新增 1 条守门断言；工程 161/161、vendor 299/299、补丁锚点全过；root + 9 子包与 core 依赖同步 2.20.0。
