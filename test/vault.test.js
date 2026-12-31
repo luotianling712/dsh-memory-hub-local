@@ -561,7 +561,7 @@ test('v0.3.25：目录位于 memoryDir 内部时拒绝启用保险库，不改�
   }
 })
 
-test('v0.3.21/0.4.0：full=true 时 DSH_HOME 全覆盖，但凭据/密钥类不进；node_modules/cache/二进制/日志不进', async () => {
+test('v0.3.21/0.4.0 + 2026-12-31：full=true 时 DSH_HOME 全覆盖（含凭据与 cordis.patch.yml）；node_modules/cache/二进制/日志仍不进', async () => {
   const world = makeWorld()
   try {
     writeMemory(world, 'a', 'x')
@@ -597,8 +597,9 @@ test('v0.3.21/0.4.0：full=true 时 DSH_HOME 全覆盖，但凭据/密钥类不�
         'home-extra:sample-tool/settings.json', 'home-extra:channel-pack/checkin.json',
         'instructions:dsh-home-AGENTS.md',
         'skills:foo/SKILL.md',
+        'profiles:desktop/cordis.patch.yml', 'home-extra:.credentials.yaml',
       ]) assert.ok(all.includes(want), `缺少 ${want}`)
-      for (const bad of ['node_modules', 'cache/c.bin', 'cache.db', 'bin/core.bin', 'cli-probe.log', '.credentials.yaml', 'cordis.patch.yml']) {
+      for (const bad of ['node_modules', 'cache/c.bin', 'cache.db', 'bin/core.bin', 'cli-probe.log']) {
         assert.equal(all.some((x) => x.includes(bad)), false, `不应包含 ${bad}`)
       }
       // AGENTS.md 归 instructions 数据集，home-extra 不重复收

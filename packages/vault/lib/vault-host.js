@@ -371,7 +371,8 @@ export function createVault(options = {}) {
       kind: 'dir',
       root: join(dshHome, 'profiles'),
       skipDir: (rel) => rel === 'node_modules' || rel.endsWith('/node_modules'),
-      skipFile: (rel) => rel.split('/').pop() === 'cordis.patch.yml',
+      // 2026-12-31：cordis.patch.yml 是 profile 的插件配置本体（插件启用、notes.rootDir、backup 设置等），
+      // 此前被 skipFile 排除会导致「整机/整个 DSH_HOME 被删后恢复」缺配置、变了样。不再排除。
     })
     // home-extra：dshHome 下其余内容（顶层凭据/设置、data 下的插件配置等）。已单独覆盖的目录、
     // cache、plugins（空/占位）、任意 node_modules 与可重建内容（*.log、data 下的 bin/、cache.db）跳过。
@@ -396,7 +397,8 @@ export function createVault(options = {}) {
       skipFile: (rel) => {
         const top = rel.split('/')[0]
         if (rel === 'AGENTS.md') return true
-        if (rel === '.credentials.yaml' || rel === 'video-settings-token' || rel === 'openai-gateway/api-key') return true
+        // 2026-12-31：凭据类（.credentials.yaml / video-settings-token / openai-gateway/api-key）不再排除——
+        // 用户要求「整个被删也能尽量恢复原样」，并明确接受保险库/私有仓保存明文凭据。
         if (/\.log$/i.test(rel)) return true
         if (top === 'data' && rel.endsWith('/cache.db')) return true
         return false
@@ -408,6 +410,20 @@ export function createVault(options = {}) {
   // 不监听（缓存写入频繁）；靠启动/定时/退出/手动快照带上它的变化。
   if (full && userDataDir !== '') {
     datasets.push({ id: 'desktop-userdata', kind: 'dir', root: userDataDir, skipDir: userDataSkipDir, skipFile: userDataSkipFile, optional: true })
+  }
+
+  // 2026-12-31：用户目标改为「agent 整个被意外删除后尽量恢复原样」。
+  // full 模式额外纳入 DSH_HOME 之外的凭据与启动项：~/.ssh、~/.oci、Windows Startup 文件夹。
+  // 注意：root 必须无条件注册（即使目录当前不存在），否则被删后 datasets 里就找不到同 id 的数据集，恢复会 skip。
+  if (full) {
+    const homeSsh = join(homedir(), '.ssh')
+    const homeOci = join(homedir(), '.oci')
+    datasets.push({ id: 'home-ssh', kind: 'dir', root: homeSsh, optional: true })
+    datasets.push({ id: 'home-oci', kind: 'dir', root: homeOci, optional: true })
+    if (process.platform === 'win32' && process.env.APPDATA) {
+      const startupDir = join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
+      datasets.push({ id: 'windows-startup', kind: 'dir', root: startupDir, optional: true })
+    }
   }
 
   function listSnapshots() {
@@ -673,7 +689,7 @@ export function createVault(options = {}) {
       const present = new Map(datasets.map((ds) => [ds.id, datasetHasContent(ds)]))
       let restored = 0
       let skipped = 0
-      const SYSTEM_DATASETS = new Set(['sessions', 'storages', 'attachments', 'profiles', 'home-extra', 'desktop-userdata'])
+      const SYSTEM_DATASETS = new Set(['sessions', 'storages', 'attachments', 'profiles', 'home-extra', 'desktop-userdata', 'home-ssh', 'home-oci', 'windows-startup'])
       for (const file of target.files) {
         const ds = datasets.find((d) => d.id === file.dataset)
         if (!ds) {
