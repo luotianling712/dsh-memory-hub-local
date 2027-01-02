@@ -380,4 +380,29 @@ export async function apply(ctx, config = {}) {
       return { apply: () => vaultHost.apply(ctx, vaultConfig) }
     }, moduleEnabled('vault')),
   ])
+
+  // 自动下沉：索引注入条目/字节达阈值时，把「确认是过去式」的记忆软静音并归档为笔记。
+  // 启动 5 秒后先跑一次（装机即可验证），之后每小时；写前快照，可回滚到 storages/dsh-auto-sink/snapshots。
+  try {
+    const { runAutoSink } = await import('dsh-memory-hub-core')
+    const tick = () => {
+      try {
+        const values = hubSettings.values()
+        runAutoSink({
+          memoryRoot: memoryRootDir,
+          noteRoot: notesRootDir,
+          maxBytes: Number(values.maxBytes) || 16384,
+          limit: 10,
+          apply: true,
+        })
+      } catch (error) {
+        console.warn('[dsh-memory-hub] auto-sink 运行失败：', error?.message ?? error)
+      }
+    }
+    const first = setTimeout(tick, 5000)
+    const timer = setInterval(tick, 3600 * 1000)
+    ctx.effect(() => () => { clearTimeout(first); clearInterval(timer) }, 'dsh-memory-hub: auto-sink')
+  } catch (error) {
+    console.warn('[dsh-memory-hub] auto-sink 装载失败：', error?.message ?? error)
+  }
 }

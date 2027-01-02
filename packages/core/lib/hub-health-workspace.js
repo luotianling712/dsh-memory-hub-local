@@ -1,4 +1,4 @@
-﻿// 工作区根推导（记忆体检用）：优先显式环境变量，其次 notes 目录所在的工作区，最后回退 cwd。
+// 工作区根推导（记忆体检用）：优先显式环境变量，其次 notes 目录所在的工作区，最后回退 cwd。
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 

@@ -3,6 +3,17 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.21.0 — 2027-01-02
+
+**一般更新（重复对与注入条数口径修正）**：
+- 背景：`highSimilar` 把记忆、笔记、技能三库正文的 5-gram 相似对混算成一个总数，本机实测 151 对里 note-note 94、memory-note 31、note-skill 17、memory-skill 8，记忆↔记忆只有 1。笔记层历史重复是档案常态、记忆与笔记互相引用是跨层引用，两类都不该被当成记忆质量错误，门限 15 因此长期无效报警。
+- 修法：`packages/core/lib/hub-health.js` 的 `duplicatePairTotal` 改报记忆↔记忆对数；新增 `duplicatePairTotalAllKinds`（全库 151）与 `duplicatePairByKind`（分组计数）作台账诊断；`duplicatePairs` 展示只列记忆层对。
+- 注入条数上限 `injectedCount` 130→160：它是软上限（超出只是索引行装不进上下文，条目仍可 `memory_search` 检索），硬门是索引字节与记忆层重复对；137 条记忆 × 约 94 B ≈ 12.9 KB，字节门约在 148 条时才先触发，两个门设同一量级会同时贴线。
+- `packages/core/lib/hub-metrics.js` 的 `writtenErrors` 排除「输入校验拒绝且 written=0」的良性错误（名称未 kebab-case、超长等），避免一次历史校验拒绝永久报红。
+- 源仓库 10 个文件（含 `package.json` 与 4 个 core 模块）清除 UTF-8 BOM：pack 打出的包若带 BOM，`JSON.parse` 与插件加载会直接失败（2027-01-02 同类事故的根因）。
+- 记忆自动下沉（`auto-sink`）：`packages/core/lib/auto-sink.js` 与 `tools/auto-sink.mjs` 随本版发布，`docs/auto-sink.md` 记设计；测试 `test/auto-sink.test.js` 纳入基线。
+- 测试：工程 **162/162**（本机 `node --test --test-force-exit`；不用 `--test-force-exit` 时部分用例进程不退出，属工具层缺陷，见台账）。
+
 ## 2.20.0 — 2026-12-28
 
 **一般更新（闲置会话清理加全选 / 取消全选）**：

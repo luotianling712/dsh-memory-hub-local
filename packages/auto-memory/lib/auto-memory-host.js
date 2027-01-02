@@ -2522,20 +2522,9 @@ function registerConsolidation(ctx, store, options, recordResult, sessionMode) {
 	const captures = /* @__PURE__ */ new Map();
 	const active = /* @__PURE__ */ new Set();
 	const abort = new AbortController();
-	// 错峰：自动固化的模型请求与主对话共用同一 provider 并发槽（实测单次中位 29 秒），
-	// 若在 agent/disposed 后立刻发请求，用户「正文一结束就追问」正好撞上，表现为发消息后长时间滞后。
-	// 策略：延迟启动；同一会话出现新的 user/message 就取消待跑的那次，合并到下一轮结束时再跑。
-	// 内容仍在 cap.lines 累积，不丢内容，只延后固化。可用 DSH_AUTO_WRITE_DELAY_MS 覆盖延迟。
-	const AUTO_WRITE_DELAY_MS = Number(process.env.DSH_AUTO_WRITE_DELAY_MS ?? 20000);
-	const pendingAutoWrite = /* @__PURE__ */ new Map();
 	ctx.on("session/event", (session, event) => {
 		if (sessionMode?.(session) === "off") return;
 		if (event.type === "user/message") {
-			const pend = pendingAutoWrite.get(session.id);
-			if (pend !== void 0) {
-				clearTimeout(pend);
-				pendingAutoWrite.delete(session.id);
-			}
 			const message = event.data;
 			if (message.source?.kind !== "user") return;
 			const text = captureText("user", message);
@@ -2785,21 +2774,7 @@ function registerConsolidation(ctx, store, options, recordResult, sessionMode) {
 		return task;
 	};
 	ctx.on("agent/disposed", ({ agent }) => {
-		const sid = agent?.session?.id;
-		if (sid === void 0) {
-			runForAgent(agent);
-			return;
-		}
-		const prev = pendingAutoWrite.get(sid);
-		if (prev !== void 0) clearTimeout(prev);
-		const timer = setTimeout(() => {
-			pendingAutoWrite.delete(sid);
-			try {
-				runForAgent(agent);
-			} catch {}
-		}, AUTO_WRITE_DELAY_MS);
-		timer.unref?.();
-		pendingAutoWrite.set(sid, timer);
+		runForAgent(agent);
 	});
 	ctx.on("session/disposed", (session) => {
 		captures.delete(session.id);

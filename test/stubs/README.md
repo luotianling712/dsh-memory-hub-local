@@ -1,4 +1,4 @@
-﻿# test/stubs — 单元测试用的 DSH 依赖替身
+# test/stubs — 单元测试用的 DSH 依赖替身
 
 这 4 个最小替身（版本 `0.0.0-test`）原本只在开发机的 `node_modules/@deepseek-ai/` 里，未入库；
 v2.0.0 拆包时把它们纳入仓库并通过根 package.json 的 `devDependencies: file:...` 安装，

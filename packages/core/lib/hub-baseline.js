@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // 记忆中枢基线护栏：采集发布前后快照、对比阈值、计算无上限展示净增分，并执行不变量覆盖门（G5，S-022）。
 // 用法：
 //   node tools/hub-baseline-check.mjs snapshot --before --version 2.19.0 --out logs/baseline/v2.19.0-before.json

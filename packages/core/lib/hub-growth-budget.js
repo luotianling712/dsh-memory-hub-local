@@ -1,4 +1,4 @@
-﻿// 增长预算扫描：把每个有上限的资源算成「余量 + 按历史速率预计撞线天数」，
+// 增长预算扫描：把每个有上限的资源算成「余量 + 按历史速率预计撞线天数」，
 // 用来发现「当刻达标、将来必撞线」的零余量或无轮转问题（S-019 第 3 级时序演化）。
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { LIMITS } from './hub-baseline.js'
