@@ -5,9 +5,13 @@
 // 每次写入前快照到 storages/dsh-auto-sink/snapshots，台账 ledger.jsonl，支持回滚。
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, copyFileSync, appendFileSync } from 'node:fs'
 import { join, basename, dirname } from 'node:path'
+import { LIMITS } from './hub-health-limits.js'
 
-const THRESHOLD_COUNT = 130
+// 门限单源：注入条数取记忆体检的 LIMITS（软上限 160）。此处禁止再写数字，
+// 2027-01-02 实证：这里曾硬编码 130，130→160 调整后未同步，下沉会提前触发。
+const THRESHOLD_COUNT = LIMITS.injectedCount
 const BYTES_RATIO = 0.9
+const MAX_BYTES = LIMITS.indexBytes
 
 function readText(p) { try { return readFileSync(p, 'utf8') } catch { return '' } }
 
@@ -84,7 +88,7 @@ function candidates(scope) {
   return out
 }
 
-export function planSink({ memoryRoot, threshold = THRESHOLD_COUNT, maxBytes = 16384, limit = 10 } = {}) {
+export function planSink({ memoryRoot, threshold = THRESHOLD_COUNT, maxBytes = MAX_BYTES, limit = 10 } = {}) {
   const { count, bytes } = liveCountAndBytes(memoryRoot)
   const budget = Math.max(1024, maxBytes - 1200)
   const needCount = Math.max(0, count - threshold)
@@ -96,7 +100,7 @@ export function planSink({ memoryRoot, threshold = THRESHOLD_COUNT, maxBytes = 1
   return { needed: true, count, bytes, needCount, needBytes, take: list.slice(0, limit) }
 }
 
-export function runAutoSink({ memoryRoot, noteRoot, threshold = THRESHOLD_COUNT, maxBytes = 16384, limit = 10, apply = true } = {}) {
+export function runAutoSink({ memoryRoot, noteRoot, threshold = THRESHOLD_COUNT, maxBytes = MAX_BYTES, limit = 10, apply = true } = {}) {
   const p = planSink({ memoryRoot, threshold, maxBytes, limit })
   if (!p.needed) return { status: 'ok', message: '未达阈值', count: p.count, bytes: p.bytes }
   // 超阈值但没有满足安全条件的候选：只报告，不硬沉、不建空快照。

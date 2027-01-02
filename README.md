@@ -1,5 +1,7 @@
 # dsh-memory-hub-local
 
+> 目标、验收要求与边界见 [`docs/GOALS.md`](./docs/GOALS.md)；门限数值的唯一正文是 `packages/core/lib/hub-health-limits.js`（本文件与其它文档不复制数值，避免漂移）。
+
 持久记忆、本地 Markdown 笔记、记忆完整性自检、自动会话交接、会话历史与清理、指令编辑与数据保险库合并成的 DSH 插件套件，
 整包对外只有一个侧栏入口和一块统一面板——**记忆中枢**。
 **v2.0.0 起**宿主侧 8 个模块已拆成各自独立、可单独安装的 npm 包，共享 `dsh-memory-hub-core`；
@@ -7,6 +9,8 @@
 **v2.1.0**：运行时可调项统一收进 `<记忆根>/hub-settings.json`（profile 只留路径/模块开关等锚点）；
 设置页只提交改动字段、显示每项来源并支持逐字段恢复；旧版的整表覆盖残留、旧 profile 可调项与
 `handoff.json` 在首次启动自动备份迁移；交接前不再自动调用整理 LLM（`autoSummarize` 改为手动整理开关，默认关）。
+**v2.22.0（目标与验收自包含 + 门限单源补洞）**：新增 `docs/GOALS.md`（仓库内权威的目标、验收要求与边界，此前只存在于 skill/笔记/记忆）；`packages/core/lib/auto-sink.js` 与 `tools/auto-sink.mjs` 的阈值改取 `LIMITS.injectedCount`，删掉硬编码 130（130→160 调整后未同步，会提前触发下沉）；新增 `test/limits-single-source.test.js` 守门限不得在 limits 之外硬编码；新增 GitHub Actions CI（node 22/24、显式文件列表、vendor 锚点、版本一致性）。详细见 `CHANGELOG.md`。
+
 **v2.2.0（收尾优化）**：根入口改为按 `modules.*` 动态 `import()` 启用模块（关闭的模块完全不加载，启用模块并行加载）；
 `client.js` 用 rolldown 生产压缩（529,793 → 346,687 B，−34.6%）；vendor 上游 vitest 测试桩/契约适配至全部 298 条通过；
 清理本机 profile 中已迁移的旧运行时可调项（只留路径锚点）。详细见 `CHANGELOG.md`。

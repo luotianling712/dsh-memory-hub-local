@@ -4,12 +4,13 @@
 //      + 正文全文归档为笔记（零注入，可 knowledge_search 检索）
 // 默认 dry-run；--apply 才写入。写前快照，台账留痕，支持 --rollback。
 // 用法：
-//   node tools/auto-sink.mjs --dry-run [--max 10] [--threshold 130]
+//   node tools/auto-sink.mjs --dry-run [--max 10] [--threshold 160]   （默认 = LIMITS.injectedCount）
 //   node tools/auto-sink.mjs --apply [--max 10]
 //   node tools/auto-sink.mjs --rollback <snapshotDir>
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, copyFileSync, appendFileSync } from 'node:fs'
 import { join, basename, dirname } from 'node:path'
 import { homedir } from 'node:os'
+import { LIMITS } from '../packages/core/lib/hub-health-limits.js'
 
 const HOME = process.env.DSH_HOME || join(homedir(), '.dsh')
 const MEM = join(HOME, 'memory')
@@ -18,9 +19,9 @@ const LEDGER = join(STORE, 'ledger.jsonl')
 const SNAP = join(STORE, 'snapshots')
 const NOTE_ROOT = process.env.DSH_SINK_NOTE_ROOT || 'F:\\deepseek-work\\notes'
 const NOTE_SUB = '记忆下沉'
-const THRESHOLD_COUNT = 130      // 与 hub-limits injectedCount 硬门一致
+const THRESHOLD_COUNT = LIMITS.injectedCount   // 门限单源：软上限，不再硬编码
 const BYTES_RATIO = 0.9          // 索引字节到 maxBytes 的 90% 触发
-const MAX_BYTES_DEFAULT = 16384
+const MAX_BYTES_DEFAULT = LIMITS.indexBytes
 
 const argv = process.argv.slice(2)
 const APPLY = argv.includes('--apply')

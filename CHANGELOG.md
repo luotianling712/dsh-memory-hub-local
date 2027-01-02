@@ -3,6 +3,22 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.22.1 — 2027-01-02
+
+**极小更新（软上限分类同步）**：
+- `packages/core/lib/hub-health-limits.js` 的 `LIMIT_KIND.injectedCount` 由 `absolute` 改为 `soft`，与自迭代 0.4.5 同步：注入条数是软上限（超出只降级、不丢数据），不参与零余量判据。
+- 数值不变（仍 160）；跨插件对拍只比数值，仍全过。测试 164/164。
+
+## 2.22.0 — 2027-01-02
+
+**一般更新（目标与验收自包含 + 门限单源补洞 + CI）**：
+- 背景：本仓库没有目标与验收要求文档，目标只存在于发布 skill、笔记与记忆条目里，换机器或记忆库丢失后无法自解释；同时 `auto-sink` 两处硬编码门限 130，2027-01-02 门限改 160 后未同步，下沉会提前触发，而跨插件对拍只认两份 `LIMITS`，扫不到这第三个副本。
+- 修法一（自包含）：新增 `docs/GOALS.md`——目标一句话、九模块职责、硬门/软上限/工程门槛/发布门、与自迭代的数据面/控制面边界、已知残余；README 顶部加指针，并明确「门限数值唯一正文是 `hub-health-limits.js`，其它文档不复制数值」。
+- 修法二（单源）：`packages/core/lib/auto-sink.js` 与 `tools/auto-sink.mjs` 的阈值改取 `LIMITS.injectedCount`（`LIMITS.indexBytes` 作字节默认），删掉 130 常量；`docs/auto-sink.md` 改述为引用 `LIMITS`。
+- 修法三（防再生）：新增 `test/limits-single-source.test.js`——`injectedCount`/`highSimilar`/`indexBytes`/`THRESHOLD_COUNT`/`MAX_BYTES_DEFAULT` 不得在 `hub-health-limits.js` 之外赋数字，废弃门限 130 出现即失败。
+- 修法四（CI）：新增 `.github/workflows/ci.yml`——windows-latest、node 22/24、显式文件列表 + `--test-force-exit`（避开 PowerShell glob 与进程不退出两个坑）、vendor 补丁锚点、根与九子包版本一致性。
+- 测试：164/164（162 基线 + 门限单源 2 条）。
+
 ## 2.21.0 — 2027-01-02
 
 **一般更新（重复对与注入条数口径修正）**：

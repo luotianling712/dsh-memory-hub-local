@@ -26,7 +26,8 @@ export const LIMIT_KIND = Object.freeze({
   indexBytes: 'absolute',
   indexBytesDelta: 'delta',
   rolling3BytesDelta: 'delta',
-  injectedCount: 'absolute',
+  // 2027-01-02 与自迭代同步：软上限不参与零余量（超出只是索引行装不进上下文，正文仍可检索）。
+  injectedCount: 'soft',
   injectedCountDelta: 'delta',
   warnings: 'absolute',
   highSimilar: 'absolute',

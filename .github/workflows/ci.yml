@@ -1,0 +1,32 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: 安装依赖
+        run: npm install --no-audit --no-fund
+      - name: vendor 补丁锚点
+        run: node tools/check-vendor-patches.mjs
+      - name: 自有测试（显式文件列表 + force-exit）
+        # PowerShell 不展开 glob，且不带 --test-force-exit 时部分用例会让进程不退出；
+        # 这条命令与 skill memory-hub-release 第 1 节的手工口径一致。
+        run: |
+          node -e "const{readdirSync}=require('node:fs');const{execFileSync}=require('node:child_process');const files=readdirSync('test').filter((n)=>n.endsWith('.test.js')).map((n)=>'test/'+n);execFileSync(process.execPath,['--test','--test-force-exit',...files],{stdio:'inherit'})"
+      - name: 包版本三处一致（根与九个子包）
+        run: |
+          node -e "const fs=require('node:fs');const root=JSON.parse(fs.readFileSync('package.json','utf8'));const dirs=fs.readdirSync('packages').filter((d)=>fs.existsSync('packages/'+d+'/package.json'));const subs=dirs.map((d)=>JSON.parse(fs.readFileSync('packages/'+d+'/package.json','utf8')));const bad=subs.filter((p)=>p.version!==root.version).map((p)=>p.name+'@'+p.version);if(bad.length){console.error('版本不一致: '+bad.join(', '));process.exit(1)}for(const k of Object.keys(root.dependencies||{}){if(!root.dependencies[k]||root.dependencies[k]!==root.version){if(k.startsWith('dsh-memory-hub-')){console.error('根依赖未同步: '+k);process.exit(1)}}}console.log('版本一致 '+root.version)"
