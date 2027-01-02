@@ -1,4 +1,4 @@
-{
+﻿{
   "name": "dsh-memory-hub-local",
   "version": "2.20.0",
   "private": true,
@@ -17,6 +17,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "tools",
     "index.js",
     "client.js",
     "cordis.patch.yml",
@@ -111,3 +112,4 @@
     "node": "^22.19.0 || >=24.0.0"
   }
 }
+
