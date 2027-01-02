@@ -3,6 +3,13 @@
 本文件记录 `dsh-memory-hub-local`（记忆中枢）各版本的用户可见变化。
 详细设计与已核实的宿主 API 记在插件包外的维护笔记里，这里只列改了什么都影响谁。
 
+## 2.22.2 — 2027-01-02
+
+**极小更新（CI 门禁修复）**：
+- 首轮 GitHub Actions 在「包版本三处一致」步骤失败，而本地同命令通过——该检查写成 workflow 内联 `node -e`，在 windows runner 上不可读、失败难定位。
+- 修法：抽出 `tools/check-versions.mjs`（根 + 九子包 + 根 dependencies 内部包版本一致，失败逐条列出），CI 改为 `node tools/check-versions.mjs`，本地与 CI 同一命令。
+- 测试与 vendor 锚点在首轮 CI 已通过（仅该检查步骤失败）；本轮测试 164/164。
+
 ## 2.22.1 — 2027-01-02
 
 **极小更新（软上限分类同步）**：
