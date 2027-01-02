@@ -25,20 +25,70 @@ import {
   normalize,
 } from 'dsh-memory-hub-core/extract'
 
+const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
+
+/**
+ * 解码多帧 zstd 会话日志。
+ *
+ * 关键点：`zlib.zstdDecompressSync` 遇到第一帧结束就返回，不会继续解后续帧；
+ * 而如果把「当前帧→文件末尾」整段喂进去，它会先解出当前帧并返回——但旧实现
+ * 每轮都从新的 off 重复喂到文件尾，帧数一多就变成 O(N²) 的解压量。
+ * 实测 2.4MB / 2289 帧的日志曾把进程撑到 8.2GB。
+ *
+ * 因此这里逐帧切片：每帧只解自己那一段（约定「帧尾之后紧跟下一帧 MAGIC」）。
+ * 若下一帧 MAGIC 恰好落在压缩数据内部（假边界），该段会解压失败，
+ * 此时向后扩张到再下一个 MAGIC 重试，保证每帧只成功解压一次。
+ */
 export function decodeZstdMultiFrame(buf) {
-  const MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
-  const frames = []
+  const parts = []
   let off = 0
   while (off < buf.length) {
-    if (buf.length - off < 4 || !buf.subarray(off, off + 4).equals(MAGIC)) { off++; continue }
-    try {
-      frames.push(zlib.zstdDecompressSync(buf.subarray(off)))
-      const next = buf.indexOf(MAGIC, off + 4)
-      if (next < 0) break
-      off = next
-    } catch { off++ }
+    const start = buf.indexOf(ZSTD_MAGIC, off)
+    if (start < 0) break
+    let boundary = buf.indexOf(ZSTD_MAGIC, start + 4)
+    let decoded = null
+    let nextOff = buf.length
+    while (true) {
+      const end = boundary < 0 ? buf.length : boundary
+      try {
+        decoded = zlib.zstdDecompressSync(buf.subarray(start, end))
+        nextOff = end
+        break
+      } catch {
+        if (boundary < 0) break // 到文件尾仍失败：放弃该帧
+        const further = buf.indexOf(ZSTD_MAGIC, end + 4)
+        if (further < 0) {
+          // 最后一帧：解到文件尾
+          try { decoded = zlib.zstdDecompressSync(buf.subarray(start)) } catch {}
+          nextOff = buf.length
+          break
+        }
+        boundary = further
+      }
+    }
+    if (decoded) parts.push(decoded)
+    if (nextOff <= start) break
+    off = nextOff
   }
-  return Buffer.concat(frames).toString('utf8')
+  // 防御：极端长会话若解压后超过 64MB，只保留尾部（自检只看本会话近期内容），
+  // 避免 split('\n') 等后续步骤把内存再翻几倍。
+  const LIMIT = 64 * 1024 * 1024
+  const total = parts.reduce((s, p) => s + p.length, 0)
+  let out
+  if (total > LIMIT) {
+    let keep = []
+    let acc = 0
+    for (let i = parts.length - 1; i >= 0; i--) {
+      keep.unshift(parts[i])
+      acc += parts[i].length
+      if (acc >= LIMIT) break
+    }
+    out = Buffer.concat(keep)
+    console.error(`[recall-check] 日志解压后 ${Math.round(total / 1048576)}MB 超过 64MB，只检查尾部`)
+  } else {
+    out = Buffer.concat(parts)
+  }
+  return out.toString('utf8')
 }
 
 function dshHomeOf(env = process.env) {
