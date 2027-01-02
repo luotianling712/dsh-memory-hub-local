@@ -438,8 +438,15 @@ async function saveProjectCwd(dir, cwd) {
 * `memory` 为保留字(大小写不敏感文件系统上与 MEMORY.md 撞名,写入会被静默销毁)。
 */
 function normalizeName(input) {
-	const slug = input.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
-	if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error(`memory name must normalize to kebab-case [a-z0-9-] (got: ${JSON.stringify(input)})`);
+	const raw = typeof input === "string" ? input : String(input ?? "");
+	const slug = raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
+	if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+		// 2027-01-02 修复：纯中文名（如「实测优先于社区评价」）归一化后变成空串，原实现直接抛错，
+		// 整条记忆写不进去，auto-write 只记一条 written.errors。名称只是文件名与索引键，
+		// 可读性由 title/description 承担，所以改成稳定哈希兜底，绝不因为命名语言丢掉一条记忆。
+		// 同一份原文恒得同名，重写同一条不会产生新文件。
+		return "auto-" + createHash("sha256").update(raw).digest("hex").slice(0, 12);
+	}
 	if (RESERVED_NAMES.has(slug)) throw new Error(`memory name "${slug}" is reserved (collides with the ${INDEX_FILENAME} index on case-insensitive filesystems); pick a more specific name`);
 	return slug;
 }
