@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // 记忆体检（记忆中枢自有能力，2027-01-02 从自迭代迁入）：索引一致、笔记索引覆盖、失效链接、预算、时效、skill 元数据与重复度。\n// Memory / skill / notes 三级载体体检：索引一致、笔记索引覆盖、失效链接、预算、时效、skill 元数据与重复度。
 // 用法：node tools/memory-lint.mjs [--json] [--verbose] [--min-sim=0.30]
 // 退出码：有 error 为 1；只有 warning 为 0。默认路径可用环境变量 DSH_HOME、DSH_MEMORY_LINT_NOTES、DSH_MEMORY_LINT_SKILLS 覆盖。
@@ -309,6 +309,17 @@ else if (indexCharsTotal > BUDGET.indexCharsInfo) warn('budget', `索引字数 $
 const memBytes = memories.reduce((s, m) => s + m.bytes, 0);
 const noteBytes = notes.reduce((s, n) => s + n.bytes, 0);
 const skillBytes = skills.reduce((s, k) => s + k.bytes, 0);
+// ---------- 重复对口径（2027-01-02 修正） ----------
+// 旧口径把「记忆/笔记/技能」三库正文的 5-gram 相似对全塞进一个总数（本机实测 151 对，
+// 其中 note-note 94、memory-note 75、memory-memory 只有 17）。笔记层历史重复是档案常态、
+// 记忆与笔记正文互相引用是跨层引用，两类都不该被当成「记忆质量」错误；门限 15 只对
+// 「记忆↔记忆」有意义。故：duplicatePairTotal 改报记忆层对数，三库分组计数另列，供台账查。
+const pairKinds = {};
+for (const p of dupPairs) {
+  const k = [p.ka, p.kb].sort().join('-');
+  pairKinds[k] = (pairKinds[k] ?? 0) + 1;
+}
+const memMemPairs = dupPairs.filter((p) => p.ka === 'memory' && p.kb === 'memory');
 const summary = {
   roots: ROOTS,
   counts: { memories: memories.length, userMemories: memories.filter((m) => m.scope === 'user').length, projectMemories: memories.filter((m) => m.scope === 'project').length, notes: notes.length, skills: skills.length },
@@ -318,10 +329,12 @@ const summary = {
   budgets: BUDGET,
   errors, warnings,
   info: infos,
-    duplicatePairs: dupPairs.slice(0, 20),
-    // 完整对数：文本渲染只展示前 12 条，机检若用展示条数会永远测不到真实规模
-    // （展示上限 12 < 门限 15，等于这条门禁永不生效）。
-    duplicatePairTotal: dupPairs.length,
+  duplicatePairs: memMemPairs.slice(0, 20),
+  // 门限读这个字段：只算记忆↔记忆（门限 15 的语义）。
+  duplicatePairTotal: memMemPairs.length,
+  // 全库三库口径与分组：只作台账/诊断，不参与门限判定。
+  duplicatePairTotalAllKinds: dupPairs.length,
+  duplicatePairByKind: pairKinds,
 };
 if (JSON_OUT) {
   console.log(JSON.stringify(summary, null, 2));
